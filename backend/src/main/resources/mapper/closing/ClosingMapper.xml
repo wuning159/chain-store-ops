@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.chainstore.ops.closing.ClosingMapper">
+    <select id="plans" resultType="cn.chainstore.ops.closing.ClosingMapper$Plan">
+        SELECT p.id, p.store_id, p.shift_id, COALESCE(max(i.business_date) + 1, p.starts_on) AS next_date
+        FROM closing_plans p LEFT JOIN inspections i ON i.plan_id = p.id
+        GROUP BY p.id
+    </select>
+    <insert id="insertDemoPlan">
+        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on)
+        VALUES (#{id}, #{storeId}, #{shiftId}, '闭店检查', 1, #{startsOn})
+        ON CONFLICT (id) DO NOTHING
+    </insert>
+    <insert id="insertDemoItems">
+        INSERT INTO closing_plan_items (plan_id, template_version, position, title, area, creates_issue, requires_photo_on_failure)
+        VALUES (#{planId}, 1, 1, '门垫平整无翘边', '前厅', TRUE, TRUE),
+               (#{planId}, 1, 2, '清洁工具归位', '后厨', TRUE, FALSE),
+               (#{planId}, 1, 3, '收齐台面经营记录', '收银台', FALSE, FALSE)
+        ON CONFLICT DO NOTHING
+    </insert>
+    <insert id="generateInspection">
+        WITH generated AS (
+            INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name, template_version, due_at)
+            SELECT #{id}, p.id, p.store_id, p.shift_id, #{businessDate}, p.title, s.name, p.template_version, #{dueAt}
+            FROM closing_plans p JOIN store_shifts s ON s.id = p.shift_id
+            WHERE p.id = #{planId} AND EXISTS (
+                SELECT 1 FROM closing_plan_items t WHERE t.plan_id = p.id AND t.template_version = p.template_version
+            )
+            ON CONFLICT (plan_id, business_date) DO NOTHING
+            RETURNING id, plan_id, store_id, template_version
+        )
+        INSERT INTO inspection_items (id, inspection_id, store_id, position, title, area, creates_issue, requires_photo_on_failure)
+        SELECT t.id || '-' || p.position, t.id, t.store_id, p.position, p.title, p.area, p.creates_issue, p.requires_photo_on_failure
+        FROM generated t JOIN closing_plan_items p ON p.plan_id = t.plan_id AND p.template_version = t.template_version
+    </insert>
+
+    <sql id="inspectionQuery">
+        SELECT i.id, i.store_id, s.name AS store_name, i.shift_id, i.shift_name, i.title,
+               i.business_date, i.due_at, i.submitted_at
+        FROM inspections i JOIN stores s ON s.id = i.store_id
+    </sql>
+    <select id="inspections" resultType="cn.chainstore.ops.closing.ClosingMapper$Check">
+        <include refid="inspectionQuery"/>
+        WHERE i.store_id = #{storeId} AND i.business_date = #{date}
+        ORDER BY i.due_at, i.id
+    </select>
+    <select id="inspection" resultType="cn.chainstore.ops.closing.ClosingMapper$Check">
+        <include refid="inspectionQuery"/>
+        WHERE i.id = #{id}
+    </select>
+    <select id="lockInspection" resultType="string" useCache="false" flushCache="true">
+        SELECT id FROM inspections WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="items" resultType="cn.chainstore.ops.closing.ClosingApi$InspectionItem">
+        SELECT x.id, x.title, x.area, x.creates_issue, x.requires_photo_on_failure, x.result, x.note,
+               x.attachment_id, u.id AS issue_id
+        FROM inspection_items x LEFT JOIN issues u ON u.item_id = x.id
+        WHERE x.inspection_id = #{id} ORDER BY x.position
+    </select>
+    <update id="saveItem">
+        UPDATE inspection_items SET result = #{item.result}, note = #{item.note}, attachment_id = #{item.attachmentId}
+        WHERE id = #{item.itemId} AND result IS NULL
+    </update>
+    <update id="submitInspection">
+        UPDATE inspections SET submitted_by = #{accountId}, submitted_at = #{at}
+        WHERE id = #{id} AND submitted_at IS NULL
+    </update>
+
+    <sql id="issueQuery">
+        SELECT u.id, u.code, x.id AS item_id, i.id AS inspection_id, x.title, u.store_id, s.name AS store_name,
+               i.business_date, u.status, u.assignee_id, a.display_name AS assignee_name, u.assignee_shift_id,
+               COALESCE(x.note, '') AS found_note, x.attachment_id AS found_attachment_id, i.submitted_by AS found_by_id,
+               f.display_name AS found_by_name, i.submitted_at AS found_at, h.target_shift_id AS pending_shift_id,
+               latest.id AS latest_attempt_id, COALESCE(latest.sequence, 0) AS latest_sequence, latest.decision AS latest_decision
+        FROM issues u
+        JOIN inspection_items x ON x.id = u.item_id
+        JOIN inspections i ON i.id = x.inspection_id
+        JOIN stores s ON s.id = u.store_id
+        JOIN accounts a ON a.id = u.assignee_id
+        JOIN accounts f ON f.id = i.submitted_by
+        LEFT JOIN issue_handovers h ON h.issue_id = u.id AND h.accepted_at IS NULL
+        LEFT JOIN LATERAL (
+            SELECT id, sequence, decision FROM issue_attempts WHERE issue_id = u.id ORDER BY sequence DESC LIMIT 1
+        ) latest ON true
+    </sql>
+    <select id="issues" resultType="cn.chainstore.ops.closing.ClosingMapper$Issue">
+        <include refid="issueQuery"/>
+        WHERE u.store_id = #{storeId}
+        AND (i.business_date = #{date}
+        <if test="includeOpenEarlier"> OR (i.business_date &lt; #{date} AND u.status &lt;&gt; 'CLOSED')</if>)
+        ORDER BY i.business_date DESC, u.code, u.id
+    </select>
+    <select id="issue" resultType="cn.chainstore.ops.closing.ClosingMapper$Issue">
+        <include refid="issueQuery"/>
+        WHERE u.id = #{id}
+    </select>
+    <select id="lockIssue" resultType="string" useCache="false" flushCache="true">
+        SELECT id FROM issues WHERE id = #{id} FOR UPDATE
+    </select>
+    <insert id="createIssue">
+        INSERT INTO issues (id, code, item_id, store_id, status, assignee_id, assignee_shift_id)
+        SELECT #{id}, 'YC-' || lpad(n, greatest(4, length(n)), '0'), #{itemId}, #{storeId}, 'IN_PROGRESS', #{accountId}, #{shiftId}
+        FROM (SELECT nextval('issue_code_sequence')::text AS n) code
+    </insert>
+    <update id="moveIssue">
+        UPDATE issues SET status = #{status}, assignee_id = #{assigneeId}, assignee_shift_id = #{assigneeShiftId}
+        WHERE id = #{id} AND status = #{expected}
+    </update>
+
+    <select id="latestHandover" resultType="cn.chainstore.ops.closing.ClosingMapper$HandoverRow">
+        SELECT h.id, h.target_shift_id, s.name AS target_shift_name, h.done, h.next, h.requested_by AS requested_by_id,
+               r.display_name AS requested_by_name, h.requested_at, h.accepted_by AS accepted_by_id,
+               a.display_name AS accepted_by_name, h.accepted_at
+        FROM issue_handovers h JOIN store_shifts s ON s.id = h.target_shift_id
+        JOIN accounts r ON r.id = h.requested_by LEFT JOIN accounts a ON a.id = h.accepted_by
+        WHERE h.issue_id = #{issueId} ORDER BY h.sequence DESC LIMIT 1
+    </select>
+    <insert id="requestHandover">
+        INSERT INTO issue_handovers (id, issue_id, store_id, target_shift_id, done, next, requested_by, requested_at)
+        VALUES (#{id}, #{issue.id}, #{issue.storeId}, #{request.targetShiftId}, #{request.done}, #{request.next}, #{accountId}, #{at})
+    </insert>
+    <update id="acceptHandover">
+        UPDATE issue_handovers SET accepted_by = #{accountId}, accepted_at = #{at}
+        WHERE issue_id = #{issueId} AND id = #{id} AND accepted_at IS NULL
+    </update>
+
+    <select id="attempts" resultType="cn.chainstore.ops.closing.ClosingMapper$AttemptRow">
+        SELECT t.id, t.sequence, t.note, t.attachment_id, t.submitted_by AS submitted_by_id,
+               a.display_name AS submitted_by_name, t.submitted_at, t.decision, t.reason,
+               t.reviewed_by AS reviewed_by_id, r.display_name AS reviewed_by_name, t.reviewed_at
+        FROM issue_attempts t JOIN accounts a ON a.id = t.submitted_by LEFT JOIN accounts r ON r.id = t.reviewed_by
+        WHERE t.issue_id = #{issueId} ORDER BY t.sequence
+    </select>
+    <insert id="submitAttempt">
+        INSERT INTO issue_attempts (id, issue_id, store_id, sequence, note, attachment_id, submitted_by, submitted_at)
+        VALUES (#{id}, #{issue.id}, #{issue.storeId}, #{sequence}, #{request.note}, #{request.attachmentId}, #{accountId}, #{at})
+    </insert>
+    <select id="reviewAttempt" resultType="string" affectData="true" flushCache="true" useCache="false">
+        UPDATE issue_attempts SET decision = #{request.decision}, reason = #{request.reason}, reviewed_by = #{accountId}, reviewed_at = #{at}
+        WHERE issue_id = #{issueId} AND id = #{id} AND decision IS NULL
+        RETURNING submitted_by
+    </select>
+
+    <select id="events" resultType="cn.chainstore.ops.closing.ClosingMapper$EventRow">
+        SELECT e.type, e.actor_id, a.display_name AS actor_name, e.occurred_at, e.note
+        FROM issue_events e JOIN accounts a ON a.id = e.actor_id WHERE e.issue_id = #{issueId}
+        ORDER BY e.id
+    </select>
+    <insert id="addEvent">
+        INSERT INTO issue_events (issue_id, type, actor_id, occurred_at, note)
+        VALUES (#{issueId}, #{type}, #{accountId}, #{at}, #{note})
+    </insert>
+</mapper>

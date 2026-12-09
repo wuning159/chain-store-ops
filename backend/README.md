@@ -1,0 +1,69 @@
+# 闭店流程后端
+
+需要 Java 21、PostgreSQL 18 和可访问的 MinIO 私有桶。首次启动由 Flyway 创建表。先为本地演示准备独立数据库和可迁移的账户，在 MinIO 中创建私有桶，并给应用身份该桶中 `photos/` 对象的上传、读取和删除权限。
+
+## 本机启动
+
+在 `backend` 目录执行以下命令，按实际环境填写端点及桶名。示例启用 `demo` 配置，连接独立的演示数据库。
+
+### Windows PowerShell 7
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'demo'
+$env:CHAINSTORE_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/chain_store_ops'
+$env:CHAINSTORE_DB_USER = 'chain_store_ops'
+$env:CHAINSTORE_DB_PASSWORD = Read-Host 'PostgreSQL 密码' -MaskInput
+$env:CHAINSTORE_DEMO_PASSWORD = Read-Host '四个演示账号的共用密码' -MaskInput
+$env:CHAINSTORE_STORAGE_ENDPOINT = 'http://127.0.0.1:9000'
+$env:CHAINSTORE_STORAGE_BUCKET = 'chain-store-ops'
+$env:CHAINSTORE_STORAGE_ACCESS_KEY = Read-Host 'MinIO Access Key' -MaskInput
+$env:CHAINSTORE_STORAGE_SECRET_KEY = Read-Host 'MinIO Secret Key' -MaskInput
+./mvnw.cmd spring-boot:run '-Dspring-boot.run.arguments=--server.address=127.0.0.1'
+```
+
+### Linux 或 macOS
+
+在 Bash 中读取凭据并启动后端。
+
+```bash
+export SPRING_PROFILES_ACTIVE=demo
+export CHAINSTORE_DB_URL='jdbc:postgresql://127.0.0.1:5432/chain_store_ops'
+export CHAINSTORE_DB_USER=chain_store_ops
+export CHAINSTORE_STORAGE_ENDPOINT='http://127.0.0.1:9000'
+export CHAINSTORE_STORAGE_BUCKET=chain-store-ops
+
+read -rsp 'PostgreSQL 密码：' CHAINSTORE_DB_PASSWORD
+printf '\n'
+read -rsp '四个演示账号的共用密码：' CHAINSTORE_DEMO_PASSWORD
+printf '\n'
+read -rsp 'MinIO Access Key：' CHAINSTORE_STORAGE_ACCESS_KEY
+printf '\n'
+read -rsp 'MinIO Secret Key：' CHAINSTORE_STORAGE_SECRET_KEY
+printf '\n'
+export CHAINSTORE_DB_PASSWORD CHAINSTORE_DEMO_PASSWORD
+export CHAINSTORE_STORAGE_ACCESS_KEY CHAINSTORE_STORAGE_SECRET_KEY
+
+sh ./mvnw spring-boot:run '-Dspring-boot.run.arguments=--server.address=127.0.0.1'
+```
+
+也可以用 `sh ./mvnw package` 打包，Windows 使用 `./mvnw.cmd package`。配置好相同的环境变量后，执行 `java -jar target/chain-store-ops-0.1.0-SNAPSHOT.jar --server.address=127.0.0.1`。
+
+- 后端默认端口为 `8080`。探活路径为 `/actuator/health`。前端开发服务默认将 `/api` 转发到 `http://127.0.0.1:8080`。
+- `hq`、`manager`、`night`、`morning` 使用同一演示密码。数据库已存在的演示账号会保留原密码。`demo` 配置应只用于独立的演示数据库。
+- 存储区域默认是 `us-east-1`，可用 `CHAINSTORE_STORAGE_REGION` 覆盖。存储配置不完整时，登录和工作台仍可使用，照片请求会返回 `503`。
+- 北街店营业日在本地时间 06:00 切换。启动补齐未生成的闭店任务，运行期间每分钟补算一次。夜班从工作台提交，目标班次可以提前接手。第一张演示异常编号为 `YC-0042`。
+- API 路径及字段见 [联调合同](../docs/API.md)。
+
+## 验证
+
+```powershell
+./mvnw.cmd test
+$env:CHAINSTORE_TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/chain_store_ops_test'
+$env:CHAINSTORE_TEST_DB_USER = 'chain_store_ops'
+$env:CHAINSTORE_TEST_DB_PASSWORD = Read-Host '测试 PostgreSQL 密码' -MaskInput
+./mvnw.cmd test
+```
+
+配置 `CHAINSTORE_TEST_DB_URL` 后，流程测试使用 PostgreSQL 18 随机建 schema 并在结束时清理。测试账户需要在测试库创建 schema 的权限。用例验证 Session/CSRF、MyBatis-Plus 分页、检查和异常同时提交、越权和重复提交、双人抢接、跨营业日交接、退回重提、旧轮次复核和证据归属。业务测试直接登记照片元数据，MinIO 的对象读写另走 HTTP 联调。
+
+本机用 PostgreSQL 18.7 执行了 `verify`，共 11 项测试通过。Windows 沙箱限制 Mockito 动态挂载时，可在 `MAVEN_OPTS` 中传入 Maven 本地缓存中的 `-javaagent:<mockito-core.jar 的绝对路径>`，再执行 `./mvnw.cmd '-DforkCount=0' verify`。

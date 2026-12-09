@@ -1,0 +1,17 @@
+import { createApp } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import App from './App.vue'
+import './styles.css'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', name: 'workspace', component: () => import('./views/WorkspaceView.vue') },
+    { path: '/inspections/:id', component: () => import('./views/InspectionView.vue') },
+    { path: '/issues/:id', component: () => import('./views/IssueView.vue') },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+  scrollBehavior: () => ({ top: 0 }),
+})
+
+createApp(App).use(router).mount('#app')

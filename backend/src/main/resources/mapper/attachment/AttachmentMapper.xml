@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.chainstore.ops.attachment.AttachmentMapper">
+    <insert id="insert">
+        INSERT INTO attachments (id, store_id, uploader_id, object_key, file_name, content_type, byte_size)
+        VALUES (#{id}, #{storeId}, #{uploaderId}, #{objectKey}, #{fileName}, #{contentType}, #{byteSize})
+    </insert>
+
+    <select id="find" resultType="cn.chainstore.ops.attachment.Attachment">
+        SELECT id, store_id, uploader_id, object_key, file_name, content_type, byte_size, claimed_at
+        FROM attachments
+        WHERE id = #{id}
+    </select>
+
+    <update id="claim">
+        UPDATE attachments
+        SET claimed_at = current_timestamp
+        WHERE id = #{id} AND store_id = #{storeId} AND uploader_id = #{uploaderId} AND claimed_at IS NULL
+    </update>
+</mapper>

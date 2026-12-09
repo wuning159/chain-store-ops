@@ -1,0 +1,337 @@
+package cn.chainstore.ops.closing;
+
+import static cn.chainstore.ops.closing.ClosingApi.*;
+import static cn.chainstore.ops.common.ApiException.*;
+
+import cn.chainstore.ops.attachment.AttachmentService;
+import cn.chainstore.ops.closing.ClosingMapper.Check;
+import cn.chainstore.ops.closing.ClosingMapper.Issue;
+import cn.chainstore.ops.identity.Account;
+import cn.chainstore.ops.identity.IdentityService;
+import cn.chainstore.ops.identity.Role;
+import cn.chainstore.ops.identity.Shift;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+@Service
+class ClosingService {
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
+    private final ClosingMapper mapper;
+    private final IdentityService identity;
+    private final AttachmentService attachments;
+    private final Clock clock;
+
+    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, Clock clock) {
+        this.mapper = mapper;
+        this.identity = identity;
+        this.attachments = attachments;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Workspace workspace(Account actor, LocalDate date) {
+        var stores = identity.visibleStores(actor);
+        var now = now();
+        var today = stores.isEmpty() ? now.atZoneSameInstant(DEFAULT_ZONE).toLocalDate()
+            : identity.businessDate(stores.getFirst(), now.toInstant());
+        var selected = date == null ? today : date;
+        var inspections = new ArrayList<InspectionSummary>();
+        var issues = new ArrayList<IssueSummary>();
+        for (var store : stores) {
+            boolean includeOpenEarlier = selected.equals(identity.businessDate(store, now.toInstant()));
+            for (Check check : mapper.inspections(store.id(), selected)) {
+                boolean eligible = identity.isAssignedToShift(actor, check.storeId(), check.shiftId());
+                if (actor.role() != Role.STAFF || eligible || check.submittedAt() != null) {
+                    inspections.add(inspectionSummary(check, eligible, now));
+                }
+            }
+            for (Issue issue : mapper.issues(store.id(), selected, includeOpenEarlier)) {
+                issues.add(issueSummary(actor, issue, handoverTargets(actor, issue)));
+            }
+        }
+        return new Workspace(selected, stores.stream().map(store -> new StoreChoice(store.id(), store.name())).toList(),
+            inspections, issues);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public InspectionDetail inspection(Account actor, String id) {
+        return inspectionDetail(actor, requireInspection(actor, id));
+    }
+
+    @Transactional
+    public InspectionDetail submitInspection(Account actor, String id, InspectionSubmission request) {
+        Check check = requireInspection(actor, id);
+        if (!identity.isAssignedToShift(actor, check.storeId(), check.shiftId())) {
+            throw forbidden("只有该检查班次的店员可以提交");
+        }
+        mapper.lockInspection(id);
+        check = requireInspection(actor, id);
+        if (check.submittedAt() != null) {
+            throw conflict("这份检查已提交");
+        }
+
+        var items = mapper.items(id);
+        var submissions = new HashMap<String, ItemSubmission>();
+        for (ItemSubmission submitted : request.items()) {
+            if (submissions.putIfAbsent(submitted.itemId(), submitted) != null) {
+                throw badRequest("检查项不能重复提交");
+            }
+        }
+        if (submissions.size() != items.size()) {
+            throw badRequest("请提交该检查的全部检查项");
+        }
+        for (var item : items) {
+            var submitted = submissions.get(item.id());
+            if (submitted == null) {
+                throw badRequest("检查项不属于该检查");
+            }
+            if (submitted.result() == Result.FAIL) {
+                if (!StringUtils.hasText(submitted.note())) {
+                    throw badRequest("请填写异常检查项「" + item.title() + "」的说明");
+                }
+                if (item.requiresPhotoOnFailure() && !StringUtils.hasText(submitted.attachmentId())) {
+                    throw badRequest("异常检查项「" + item.title() + "」需要现场照片");
+                }
+            }
+        }
+
+        var storeId = check.storeId();
+        // 同时绑定多张照片时固定加锁顺序，避免两份检查互相等待照片锁。
+        request.items().stream().map(ItemSubmission::attachmentId).filter(attachmentId -> attachmentId != null).sorted()
+            .forEach(attachmentId -> attachments.claim(attachmentId, actor, storeId));
+
+        var at = now();
+        requireUpdated(mapper.submitInspection(id, actor.id(), at));
+        for (var item : items) {
+            var submitted = submissions.get(item.id());
+            requireUpdated(mapper.saveItem(submitted));
+            if (submitted.result() == Result.FAIL && item.createsIssue()) {
+                String issueId = UUID.randomUUID().toString();
+                mapper.createIssue(issueId, item.id(), storeId, actor.id(), check.shiftId());
+                mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, submitted.note());
+            }
+        }
+        return inspectionDetail(actor, requireInspection(actor, id));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public IssueDetail issue(Account actor, String id) {
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail requestHandover(Account actor, String id, HandoverRequest request) {
+        Issue issue = lockIssue(actor, id);
+        requireOwner(actor, issue);
+        var target = handoverTargets(actor, issue).stream().filter(shift -> shift.id().equals(request.targetShiftId()))
+            .findFirst().orElseThrow(() -> badRequest("请选择有其他店员可接手的班次"));
+        var at = now();
+        mapper.requestHandover(UUID.randomUUID().toString(), issue, request, actor.id(), at);
+        move(issue, IssueStatus.AWAITING_ACCEPTANCE, issue.assigneeId(), issue.assigneeShiftId());
+        String note = "交给" + target.name() + "。已处理：" + request.done() + "。下一步：" + request.next();
+        mapper.addEvent(id, EventType.HANDOVER_REQUESTED, actor.id(), at, note);
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail acceptHandover(Account actor, String id, String handoverId) {
+        Issue issue = lockIssue(actor, id);
+        if (actor.role() != Role.STAFF) {
+            throw forbidden("只有目标班次的店员可以接手");
+        }
+        requireStatus(issue, IssueStatus.AWAITING_ACCEPTANCE);
+        var pending = mapper.latestHandover(id);
+        if (pending == null || pending.acceptedAt() != null || !handoverId.equals(pending.id())) {
+            throw conflict("交接记录已变更，请刷新后再试");
+        }
+        if (!canAccept(actor, issue)) {
+            throw forbidden("只有目标班次的店员可以接手");
+        }
+        var at = now();
+        requireUpdated(mapper.acceptHandover(id, handoverId, actor.id(), at));
+        move(issue, IssueStatus.IN_PROGRESS, actor.id(), pending.targetShiftId());
+        mapper.addEvent(id, EventType.HANDOVER_ACCEPTED, actor.id(), at, pending.targetShiftName() + "确认接手");
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail submitFix(Account actor, String id, FixRequest request) {
+        Issue issue = lockIssue(actor, id);
+        requireOwner(actor, issue);
+        attachments.claim(request.attachmentId(), actor, issue.storeId());
+        var at = now();
+        mapper.submitAttempt(UUID.randomUUID().toString(), issue, issue.latestSequence() + 1, request, actor.id(), at);
+        move(issue, IssueStatus.AWAITING_REVIEW, issue.assigneeId(), issue.assigneeShiftId());
+        var event = issue.latestDecision() == Decision.RETURN ? EventType.FIX_RESUBMITTED : EventType.FIX_SUBMITTED;
+        mapper.addEvent(id, event, actor.id(), at, request.note());
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail review(Account actor, String id, String attemptId, ReviewRequest request) {
+        Issue issue = lockIssue(actor, id);
+        if (actor.role() != Role.MANAGER) {
+            throw forbidden("只有本店店长可以复核");
+        }
+        requireStatus(issue, IssueStatus.AWAITING_REVIEW);
+        if (!attemptId.equals(issue.latestAttemptId())) {
+            throw conflict("整改轮次已变更，请刷新后再试");
+        }
+        boolean returned = request.decision() == Decision.RETURN;
+        if (returned && !StringUtils.hasText(request.reason())) {
+            throw badRequest("退回时请填写补改原因");
+        }
+        var at = now();
+        String submitter = mapper.reviewAttempt(id, attemptId, request, actor.id(), at);
+        if (submitter == null) {
+            throw conflict("本轮整改已复核");
+        }
+        move(issue, returned ? IssueStatus.IN_PROGRESS : IssueStatus.CLOSED, submitter, issue.assigneeShiftId());
+        mapper.addEvent(id, returned ? EventType.RETURNED : EventType.CLOSED, actor.id(), at, request.reason());
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    private Check requireInspection(Account actor, String id) {
+        Check check = mapper.inspection(id);
+        if (check == null) {
+            throw notFound("检查不存在");
+        }
+        identity.requireStore(actor, check.storeId());
+        return check;
+    }
+
+    private InspectionDetail inspectionDetail(Account actor, Check check) {
+        var eligible = identity.isAssignedToShift(actor, check.storeId(), check.shiftId());
+        return new InspectionDetail(inspectionSummary(check, eligible, now()), mapper.items(check.id()));
+    }
+
+    private InspectionSummary inspectionSummary(Check check, boolean eligible, OffsetDateTime at) {
+        InspectionStatus status = InspectionStatus.PENDING;
+        if (check.submittedAt() != null) {
+            status = InspectionStatus.SUBMITTED;
+        } else if (at.isAfter(check.dueAt())) {
+            status = InspectionStatus.OVERDUE;
+        }
+        var actions = eligible && check.submittedAt() == null ? List.of(Action.SUBMIT) : List.<Action>of();
+        return new InspectionSummary(check.id(), check.storeId(), check.storeName(), check.businessDate(), check.shiftName(),
+            check.title(), check.dueAt(), status, check.submittedAt(), actions);
+    }
+
+    private Issue requireIssue(Account actor, String id) {
+        Issue issue = mapper.issue(id);
+        if (issue == null) {
+            throw notFound("异常单不存在");
+        }
+        identity.requireStore(actor, issue.storeId());
+        return issue;
+    }
+
+    private Issue lockIssue(Account actor, String id) {
+        requireIssue(actor, id);
+        // 先取得原单行锁，再重新读取交接、整改和状态，防止并发操作沿用锁前快照。
+        mapper.lockIssue(id);
+        return requireIssue(actor, id);
+    }
+
+    private static void requireOwner(Account actor, Issue issue) {
+        if (!isOwner(actor, issue)) {
+            throw forbidden("只有当前负责人可以操作该异常单");
+        }
+        requireStatus(issue, IssueStatus.IN_PROGRESS);
+    }
+
+    private static boolean isOwner(Account actor, Issue issue) {
+        return actor.role() == Role.STAFF && actor.id().equals(issue.assigneeId());
+    }
+
+    private boolean canAccept(Account actor, Issue issue) {
+        return !isOwner(actor, issue) && issue.pendingShiftId() != null
+            && identity.isAssignedToShift(actor, issue.storeId(), issue.pendingShiftId());
+    }
+
+    private List<Shift> handoverTargets(Account actor, Issue issue) {
+        return isOwner(actor, issue) && issue.status() == IssueStatus.IN_PROGRESS
+            ? identity.handoverShifts(issue.storeId(), issue.assigneeShiftId(), issue.assigneeId()) : List.of();
+    }
+
+    private static void requireStatus(Issue issue, IssueStatus expected) {
+        if (issue.status() != expected) {
+            throw conflict("异常单状态已变更，请刷新后再试");
+        }
+    }
+
+    private void move(Issue issue, IssueStatus status, String assigneeId, String shiftId) {
+        requireUpdated(mapper.moveIssue(issue.id(), issue.status(), status, assigneeId, shiftId));
+    }
+
+    private static void requireUpdated(int changed) {
+        if (changed != 1) {
+            throw conflict("记录已变更，请刷新后再试");
+        }
+    }
+
+    private IssueSummary issueSummary(Account actor, Issue issue, List<Shift> targets) {
+        var actions = new ArrayList<Action>();
+        switch (issue.status()) {
+            case IN_PROGRESS -> {
+                if (isOwner(actor, issue)) {
+                    if (!targets.isEmpty()) {
+                        actions.add(Action.HANDOVER);
+                    }
+                    actions.add(Action.SUBMIT_FIX);
+                }
+            }
+            case AWAITING_ACCEPTANCE -> {
+                if (canAccept(actor, issue)) {
+                    actions.add(Action.ACCEPT);
+                }
+            }
+            case AWAITING_REVIEW -> {
+                if (actor.role() == Role.MANAGER) {
+                    actions.add(Action.REVIEW);
+                }
+            }
+            case CLOSED -> { }
+        }
+        return new IssueSummary(issue.id(), issue.code(), issue.title(), issue.storeId(), issue.storeName(),
+            issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
+            issue.latestDecision() == Decision.RETURN, actions);
+    }
+
+    private IssueDetail issueDetail(Account actor, Issue issue) {
+        var shifts = handoverTargets(actor, issue);
+        var summary = issueSummary(actor, issue, shifts);
+        var link = new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title());
+        var found = new Found(issue.foundNote(), issue.foundAttachmentId(),
+            new Actor(issue.foundById(), issue.foundByName()), issue.foundAt());
+        var latest = mapper.latestHandover(issue.id());
+        Handover handover = latest == null ? null : new Handover(latest.id(), latest.targetShiftId(), latest.targetShiftName(),
+            latest.done(), latest.next(), new Actor(latest.requestedById(), latest.requestedByName()), latest.requestedAt(),
+            latest.acceptedById() == null ? null : new Actor(latest.acceptedById(), latest.acceptedByName()), latest.acceptedAt());
+        var targets = shifts.stream().map(shift -> new ShiftChoice(shift.id(), shift.name())).toList();
+        var attempts = mapper.attempts(issue.id()).stream().map(row -> {
+            Review review = row.decision() == null ? null : new Review(row.decision(), row.reason(),
+                new Actor(row.reviewedById(), row.reviewedByName()), row.reviewedAt());
+            return new Attempt(row.id(), row.sequence(), row.note(), row.attachmentId(),
+                new Actor(row.submittedById(), row.submittedByName()), row.submittedAt(), review);
+        }).toList();
+        var timeline = mapper.events(issue.id()).stream().map(row -> new Event(row.type(),
+            new Actor(row.actorId(), row.actorName()), row.occurredAt(), row.note())).toList();
+        return new IssueDetail(summary, link, found, handover, targets, attempts, timeline);
+    }
+
+    private OffsetDateTime now() {
+        return clock.instant().atOffset(ZoneOffset.UTC);
+    }
+}

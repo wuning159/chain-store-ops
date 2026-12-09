@@ -1,0 +1,82 @@
+package cn.chainstore.ops.closing;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+final class ClosingApi {
+    private static final int MAX_NOTE_LENGTH = 2000;
+
+    enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW }
+    enum InspectionStatus { PENDING, OVERDUE, SUBMITTED }
+    enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
+    enum Result { PASS, FAIL }
+    enum Decision { APPROVE, RETURN }
+    enum EventType { CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED }
+
+    record StoreChoice(String id, String name) {}
+    record Actor(String id, String displayName) {}
+    record ShiftChoice(String id, String name) {}
+
+    record Workspace(LocalDate businessDate, List<StoreChoice> stores, List<InspectionSummary> inspections,
+                     List<IssueSummary> issues) {}
+
+    record InspectionSummary(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
+                             String title, OffsetDateTime dueAt, InspectionStatus status, OffsetDateTime submittedAt,
+                             List<Action> allowedActions) {}
+
+    record InspectionDetail(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
+                            String title, OffsetDateTime dueAt, InspectionStatus status, OffsetDateTime submittedAt,
+                            List<Action> allowedActions, List<InspectionItem> items) {
+        InspectionDetail(InspectionSummary summary, List<InspectionItem> items) {
+            this(summary.id(), summary.storeId(), summary.storeName(), summary.businessDate(), summary.shiftName(),
+                summary.title(), summary.dueAt(), summary.status(), summary.submittedAt(), summary.allowedActions(), items);
+        }
+    }
+
+    record InspectionItem(String id, String title, String area, boolean createsIssue,
+                          boolean requiresPhotoOnFailure, Result result, String note, String attachmentId,
+                          String issueId) {}
+
+    record InspectionSubmission(@NotEmpty(message = "请填写全部检查项") List<@NotNull @Valid ItemSubmission> items) {}
+    record ItemSubmission(@NotBlank(message = "缺少检查项标识") String itemId,
+                          @NotNull(message = "请选择检查结果") Result result,
+                          @Size(max = MAX_NOTE_LENGTH, message = "检查说明过长") String note, String attachmentId) {}
+
+    record IssueSummary(String id, String code, String title, String storeId, String storeName, LocalDate businessDate,
+                        IssueStatus status, Actor assignee, boolean reworkRequired, List<Action> allowedActions) {}
+
+    record IssueDetail(String id, String code, String title, String storeId, String storeName, LocalDate businessDate,
+                       IssueStatus status, Actor assignee, boolean reworkRequired, List<Action> allowedActions,
+                       InspectionLink inspection, Found found, Handover handover, List<ShiftChoice> handoverTargets,
+                       List<Attempt> attempts, List<Event> timeline) {
+        IssueDetail(IssueSummary summary, InspectionLink inspection, Found found, Handover handover,
+                    List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline) {
+            this(summary.id(), summary.code(), summary.title(), summary.storeId(), summary.storeName(),
+                summary.businessDate(), summary.status(), summary.assignee(), summary.reworkRequired(),
+                summary.allowedActions(), inspection, found, handover, targets, attempts, timeline);
+        }
+    }
+
+    record InspectionLink(String id, String itemId, String itemTitle) {}
+    record Found(String note, String attachmentId, Actor by, OffsetDateTime at) {}
+    record Handover(String id, String targetShiftId, String targetShiftName, String done, String next, Actor requestedBy,
+                    OffsetDateTime requestedAt, Actor acceptedBy, OffsetDateTime acceptedAt) {}
+    record Attempt(String id, int sequence, String note, String attachmentId, Actor submittedBy,
+                   OffsetDateTime submittedAt, Review review) {}
+    record Review(Decision decision, String reason, Actor reviewedBy, OffsetDateTime reviewedAt) {}
+    record Event(EventType type, Actor by, OffsetDateTime at, String note) {}
+
+    record HandoverRequest(@NotBlank(message = "请选择目标班次") String targetShiftId,
+                           @NotBlank(message = "请填写已处理事项") @Size(max = MAX_NOTE_LENGTH) String done,
+                           @NotBlank(message = "请填写下一步") @Size(max = MAX_NOTE_LENGTH) String next) {}
+    record FixRequest(@NotBlank(message = "请填写整改说明") @Size(max = MAX_NOTE_LENGTH) String note,
+                      @NotBlank(message = "请上传本轮整改照片") String attachmentId) {}
+    record ReviewRequest(@NotNull(message = "请选择复核结果") Decision decision,
+                         @Size(max = MAX_NOTE_LENGTH) String reason) {}
+}

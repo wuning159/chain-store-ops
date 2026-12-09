@@ -1,0 +1,69 @@
+package cn.chainstore.ops.closing;
+
+import static cn.chainstore.ops.closing.ClosingApi.*;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+@Mapper
+interface ClosingMapper {
+    record Plan(String id, String storeId, String shiftId, LocalDate nextDate) {}
+    record Check(String id, String storeId, String storeName, String shiftId, String shiftName, String title,
+                 LocalDate businessDate, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
+    record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
+                 String storeName, LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
+                 String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,
+                 String foundByName, OffsetDateTime foundAt, String pendingShiftId, String latestAttemptId,
+                 int latestSequence, Decision latestDecision) {}
+    record HandoverRow(String id, String targetShiftId, String targetShiftName, String done, String next,
+                       String requestedById, String requestedByName, OffsetDateTime requestedAt, String acceptedById,
+                       String acceptedByName, OffsetDateTime acceptedAt) {}
+    record AttemptRow(String id, int sequence, String note, String attachmentId, String submittedById,
+                      String submittedByName, OffsetDateTime submittedAt, Decision decision, String reason,
+                      String reviewedById, String reviewedByName, OffsetDateTime reviewedAt) {}
+    record EventRow(EventType type, String actorId, String actorName, OffsetDateTime occurredAt, String note) {}
+
+    List<Plan> plans();
+    int insertDemoPlan(@Param("id") String id, @Param("storeId") String storeId,
+                       @Param("shiftId") String shiftId, @Param("startsOn") LocalDate startsOn);
+    int insertDemoItems(@Param("planId") String planId);
+    int generateInspection(@Param("id") String id, @Param("planId") String planId,
+                           @Param("businessDate") LocalDate businessDate, @Param("dueAt") OffsetDateTime dueAt);
+
+    List<Check> inspections(@Param("storeId") String storeId, @Param("date") LocalDate date);
+    Check inspection(@Param("id") String id);
+    String lockInspection(@Param("id") String id);
+    List<InspectionItem> items(@Param("id") String id);
+    int saveItem(@Param("item") ItemSubmission item);
+    int submitInspection(@Param("id") String id, @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
+
+    List<Issue> issues(@Param("storeId") String storeId, @Param("date") LocalDate date,
+                       @Param("includeOpenEarlier") boolean includeOpenEarlier);
+    Issue issue(@Param("id") String id);
+    String lockIssue(@Param("id") String id);
+    int createIssue(@Param("id") String id, @Param("itemId") String itemId, @Param("storeId") String storeId,
+                    @Param("accountId") String accountId, @Param("shiftId") String shiftId);
+    int moveIssue(@Param("id") String id, @Param("expected") IssueStatus expected,
+                  @Param("status") IssueStatus status, @Param("assigneeId") String assigneeId,
+                  @Param("assigneeShiftId") String assigneeShiftId);
+
+    HandoverRow latestHandover(@Param("issueId") String issueId);
+    int requestHandover(@Param("id") String id, @Param("issue") Issue issue, @Param("request") HandoverRequest request,
+                        @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
+    int acceptHandover(@Param("issueId") String issueId, @Param("id") String id,
+                       @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
+
+    List<AttemptRow> attempts(@Param("issueId") String issueId);
+    int submitAttempt(@Param("id") String id, @Param("issue") Issue issue, @Param("sequence") int sequence,
+                      @Param("request") FixRequest request, @Param("accountId") String accountId,
+                      @Param("at") OffsetDateTime at);
+    String reviewAttempt(@Param("issueId") String issueId, @Param("id") String id, @Param("request") ReviewRequest request,
+                         @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
+
+    List<EventRow> events(@Param("issueId") String issueId);
+    int addEvent(@Param("issueId") String issueId, @Param("type") EventType type, @Param("accountId") String accountId,
+                 @Param("at") OffsetDateTime at, @Param("note") String note);
+}
