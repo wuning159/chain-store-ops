@@ -1,10 +1,29 @@
-# 巡班 · 连锁门店运营系统
+<h1 align="center">
+  <img src="./docs/images/xunban-banner.png" alt="巡班" width="100%">
+</h1>
+
+<p align="center"><strong>连锁门店运营系统</strong><br>闭店检查 · 跨班交接 · 整改复核</p>
+
+<p align="center">
+  <a href="./backend/README.md"><img src="https://img.shields.io/badge/Java-21-b65b30?style=flat" alt="Java 21"></a>
+  <a href="./backend/pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.2-527b35?style=flat" alt="Spring Boot 4.2"></a>
+  <a href="./frontend/README.md"><img src="https://img.shields.io/badge/Vue-3-28785c?style=flat" alt="Vue 3"></a>
+  <a href="./docs/DEVELOPMENT.md"><img src="https://img.shields.io/badge/PostgreSQL-18-396682?style=flat" alt="PostgreSQL 18"></a>
+</p>
+
+<p align="center">
+  <a href="./README_EN.md">English</a> ·
+  <a href="#本地开发">本地试用</a> ·
+  <a href="#流程演示">流程演示</a> ·
+  <a href="#开发者文档">开发文档</a> ·
+  <a href="#参与贡献">参与贡献</a>
+</p>
+
+## 项目简介
 
 巡班帮助连锁门店管理日常检查和异常整改。总部按营业日查看各店的执行进度。对检查中发现的问题，店员可以当班处理，也可以交给下一班继续跟进，直到店长复核关单。
 
 首版支持餐饮门店的闭店流程，可从源码运行。项目附带演示门店、检查表和三种角色的账号，方便体验从提交检查到总部追溯的全过程。
-
-[English](./README_EN.md) · [本地试用](#本地开发) · [流程演示](#流程演示) · [开发文档](#开发者文档) · [参与贡献](#参与贡献)
 
 ## 角色与工作台
 
@@ -45,14 +64,11 @@ cd chain-store-ops
 
 *早班接手与店长复核界面，使用演示数据。*
 
-<details>
-<summary>查看总部如何追溯跨天关单的异常</summary>
+### 总部看板
 
 即使早班在第二天才处理完，总部仍可按原营业日找到这次闭店检查，分别看到检查的提交状态和异常的处理结果。
 
 ![总部看板分别显示北街店的检查提交状态和门垫异常的关单状态](./docs/images/hq-workspace.png)
-
-</details>
 
 ## 开发者文档
 

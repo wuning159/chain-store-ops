@@ -1,10 +1,29 @@
-# Xunban · Store operations for chains
+<h1 align="center">
+  <img src="./docs/images/xunban-banner.png" alt="Xunban" width="100%">
+</h1>
+
+<p align="center"><strong>Store operations for chains</strong><br>Closing checks, shift handovers, and manager review</p>
+
+<p align="center">
+  <a href="./backend/README.md"><img src="https://img.shields.io/badge/Java-21-b65b30?style=flat" alt="Java 21"></a>
+  <a href="./backend/pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.2-527b35?style=flat" alt="Spring Boot 4.2"></a>
+  <a href="./frontend/README.md"><img src="https://img.shields.io/badge/Vue-3-28785c?style=flat" alt="Vue 3"></a>
+  <a href="./docs/DEVELOPMENT.md"><img src="https://img.shields.io/badge/PostgreSQL-18-396682?style=flat" alt="PostgreSQL 18"></a>
+</p>
+
+<p align="center">
+  <a href="./README.md">简体中文</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#workflow-example">Workflow example</a> ·
+  <a href="#developer-docs">Developer docs</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+## Overview
 
 Xunban helps store teams complete daily checks and follow up on issues across shifts. Operations teams at headquarters can see which stores have submitted their checks, which issues still need attention, and who is responsible for each one.
 
 The first version covers restaurant closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
-
-[简体中文](./README.md) · [Quick start](#quick-start) · [Workflow example](#workflow-example) · [Developer docs](#developer-docs) · [Contributing](#contributing)
 
 ## Workspaces
 
@@ -46,12 +65,11 @@ At the North Street restaurant, the closing crew photographs a loose mat and lea
 
 *Handover and manager review screens with sample data and photos.*
 
-<details>
-<summary>View the same issue on the headquarters dashboard</summary>
+### Headquarters dashboard
+
+Headquarters can look up the closing check by its original business date even when a later shift closes the issue the next day.
 
 ![Headquarters dashboard showing the submitted closing check and the closed issue](./docs/images/hq-workspace.png)
-
-</details>
 
 ## Developer docs
 
