@@ -61,6 +61,7 @@ The frontend uses Vue 3, TypeScript, and Vite. The Java 21 backend uses Spring B
 
 ## Contributing
 
-If you work in store operations, share an anonymized example from your store. Tell us who was involved, how you expected the work to move between them, and where it got stuck. For a bug report, include the steps to reproduce it, what you expected, and what happened. [Open an issue](https://github.com/wuning159/chain-store-ops/issues)
+Contributions to the code, tests, and documentation are welcome.
 
-Fixes, documentation improvements, and tests are welcome. In your pull request, describe the change and how you checked it. [Pull requests](https://github.com/wuning159/chain-store-ops/pulls)
+- To report a setup or API integration issue, include the steps to reproduce it, the expected result, and what happened. You can also suggest features here. [Open an issue](https://github.com/wuning159/chain-store-ops/issues)
+- To contribute a fix, test, or documentation change, open a pull request and describe what you changed and how you verified it. [Pull requests](https://github.com/wuning159/chain-store-ops/pulls)

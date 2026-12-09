@@ -62,6 +62,7 @@ cd chain-store-ops
 
 ## 参与贡献
 
-如果你在门店工作，欢迎分享巡班还覆盖不到的实际场景。说明涉及哪些岗位、现在怎么交接、哪一步容易漏掉，就足以发起讨论。遇到使用问题，也欢迎附上复现步骤、预期结果和实际表现。[提交 Issue](https://github.com/wuning159/chain-store-ops/issues)
+欢迎参与巡班的开发、测试和文档维护。
 
-也欢迎通过 PR 修复问题、补充测试或改进文档。请在 PR 中简要说明改动和验证方式，方便维护者复现。[提交 Pull Request](https://github.com/wuning159/chain-store-ops/pulls)
+- 本地运行或对接 API 时遇到问题，请附上复现步骤、预期结果和实际表现。功能建议也可以在 Issue 中讨论。[提交 Issue](https://github.com/wuning159/chain-store-ops/issues)
+- 提交修复、测试或文档改动时，请在 PR 中说明改了什么、如何验证。[提交 Pull Request](https://github.com/wuning159/chain-store-ops/pulls)
