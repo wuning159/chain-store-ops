@@ -1,41 +1,60 @@
-# 巡班 · 连锁门店运营系统
+<h1 align="center">巡班</h1>
 
-巡班是面向连锁门店的运营系统。首版从餐饮闭店检查开始。店员发现异常后可以当班整改，也可以交给下一班。店长复核整改，总部沿原单查看交接、照片和处理记录。
+<p align="center">面向连锁门店的运营系统，首版从餐饮闭店开始。</p>
 
-当前演示使用预置门店、班次、检查模板和账号，覆盖闭店检查与异常整改的完整流程。
+<p align="center">
+  <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
+  <br>
+  <a href="#一张异常单怎么走完">业务流程</a> ·
+  <a href="#本地开发">快速开始</a> ·
+  <a href="#开发者文档">开发者文档</a>
+</p>
 
-## 工程结构
+晚班闭店发现问题，能当班处理就拍照提报，需要留到明天就交给早班确认接手。店长对照照片复核，总部按原营业日查看哪家店交了检查、哪些异常还在处理。
 
-| 目录 | 内容 |
-| --- | --- |
-| [backend/](backend/) | Java 21、Spring Boot、MyBatis-Plus，提供业务 API。详见[后端运行说明](backend/README.md)。 |
-| [frontend/](frontend/) | Vue、TypeScript、Vite，提供总部、店长和店员工作台。详见[前端运行说明](frontend/README.md)。 |
-| [docs/](docs/) | [开发说明](docs/DEVELOPMENT.md)和[首条流程 API 契约](docs/API.md)。 |
+![巡班总部工作台，北街店的闭店检查显示已提交，门垫异常显示已关闭](./docs/images/hq-workspace.png)
+
+*总部工作台截图，使用北街店演示数据。*
+
+## 一张异常单怎么走完
+
+北街店打烊时，晚班店员发现后门的门垫翘边。他在闭店检查里标记异常、拍下现场，提交检查后生成异常单 `YC-0042`。
+
+1. **店员整改或交接。** 晚班能处理就当班提交整改照。需要早班继续处理时，写下已做的事和下一步。早班点「确认接手」后，责任才转到接手人。
+2. **店长复核。** 早班固定门垫后提交说明和照片。店长发现还有边角没压牢，填写原因退回给本轮提交人。店员在原单补改重提，两轮照片都能回看。店长复核通过后关闭异常。
+3. **总部查看进度。** 看板分别显示检查是否已提交、异常是否已关闭。即使第二天才关单，总部仍可按原营业日查到接手人、整改记录和复核结果。
 
 ## 本地开发
 
-准备 Java 21、Node.js 24、PostgreSQL 18 和 MinIO。先创建演示数据库和 MinIO 私有桶，按[后端运行说明](backend/README.md)配置连接地址和凭据，再依次启动后端和前端。
+准备 **Java 21、Node.js 24、PostgreSQL 18 和 MinIO 私有桶**。当前版本可从源码启动，演示模式会加载预置门店、班次、检查模板和账号。
 
-后端通过环境变量读取 PostgreSQL 连接和对象存储配置：
+1. 获取源码。
 
-| 配置 | 用途 |
+   ```sh
+   git clone https://github.com/wuning159/chain-store-ops.git
+   cd chain-store-ops
+   ```
+
+2. 准备独立的演示数据库和私有桶，按[后端启动说明](./backend/README.md#本机启动)配置连接信息和演示密码并启动后端。文档提供 PowerShell 和 Bash 命令，API 默认监听本机 `8080`。
+3. 在仓库根目录另开终端，启动前端。
+
+   ```sh
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+4. 打开 Vite 打印的地址，默认是 [localhost:5173](http://localhost:5173)。依次用 `night`（晚班）、`morning`（早班）、`manager`（店长）、`hq`（总部）走一遍上面的流程。四个账号共用你配置的 `CHAINSTORE_DEMO_PASSWORD`。
+
+## 开发者文档
+
+前后端在同一个仓库里，独立运行和构建。后端使用 Java 21、Spring Boot、Spring Security、MyBatis-Plus 和 Flyway。前端使用 Vue 3、TypeScript 和 Vite。PostgreSQL 保存单据、时间线和照片归属，照片文件保存在 MinIO 私有桶。
+
+| 文档 | 说明 |
 | --- | --- |
-| `CHAINSTORE_DB_URL`、`CHAINSTORE_DB_USER`、`CHAINSTORE_DB_PASSWORD` | PostgreSQL JDBC 地址、用户名和密码。启动时由 Flyway 执行迁移。 |
-| `CHAINSTORE_STORAGE_ENDPOINT`、`CHAINSTORE_STORAGE_BUCKET` | MinIO S3 地址和私有桶名。 |
-| `CHAINSTORE_STORAGE_ACCESS_KEY`、`CHAINSTORE_STORAGE_SECRET_KEY`、`CHAINSTORE_STORAGE_REGION` | MinIO 凭据和签名区域。区域默认 `us-east-1`。 |
-| `SPRING_PROFILES_ACTIVE=demo`、`CHAINSTORE_DEMO_PASSWORD` | 在开发数据库加载演示门店和账号，密码由开发者提供。 |
+| [开发文档](./docs/DEVELOPMENT.md) | 首版范围、营业日、交接与复核规则、部署和验收 |
+| [API 契约](./docs/API.md) | 登录、闭店检查、异常整改、复核和附件 |
+| [后端](./backend/README.md) | 环境变量、启动、打包和 PostgreSQL 测试 |
+| [前端](./frontend/README.md) | API 代理、类型检查、构建和浏览器测试 |
 
-1. 在 `backend/` 运行 `sh ./mvnw spring-boot:run`，Windows 使用 `.\mvnw.cmd spring-boot:run`。后端默认端口为 8080。
-2. 在 `frontend/` 依次运行 `npm ci` 和 `npm run dev`，打开 Vite 打印的地址，默认是 `http://localhost:5173`。Vite 将 `/api` 转发给后端。
-3. 用 `night` 提交闭店检查，把门垫标为异常并上传发现照。可当班整改，也可发起交接，由 `morning` 确认接手。
-4. 用 `manager` 复核。退回后，当前整改人可在原单补改重提。通过关单后，用 `hq` 按原营业日回看检查和完整时间线。四个演示账号使用本地配置的 `CHAINSTORE_DEMO_PASSWORD`。
-
-## 构建与验证
-
-- 后端用 Maven Wrapper 执行 `verify`，按[后端运行说明](backend/README.md#验证)配置真实 PostgreSQL 测试库。构建产物在 `backend/target/`。
-- 前端用 `npm run build` 做类型检查和生产构建，静态产物在 `frontend/dist/`。`npm test` 通过本机 Chrome 验证三端交互及会话过期处理。
-- 首轮联调用真实 PostgreSQL 18.7 和 MinIO 跑通了整改、交接、退回重提和关单。重启 MinIO 后，原检查照片可正常读取，文件内容与上传时一致。
-
-## 部署边界
-
-Web 入口托管 `frontend/dist/`，保留 `/api` 路径并转发到 Java 后端。同源部署沿用 Session Cookie 和 CSRF 校验。检查照片和每轮整改照存于 MinIO 私有桶，PostgreSQL 保存附件关联和业务记录。数据库与对象存储各用持久存储，本地演示与后续部署的配置分别管理。
+首轮验收使用 PostgreSQL 18.7 跑过后端 11 项测试，并联调 MinIO 的照片上传与读取，重启 MinIO 后仍可读取原照片。前端使用独立的 API 测试数据在 Chrome 中验证了三角色流程和会话过期后的重新登录。
