@@ -1,6 +1,6 @@
 export type Role = 'HQ' | 'MANAGER' | 'STAFF'
-export type InspectionType = 'OPENING' | 'CLOSING'
-export type InspectionStatus = 'PENDING' | 'OVERDUE' | 'SUBMITTED'
+export type InspectionType = 'OPENING' | 'CLOSING' | 'ROUTINE'
+export type InspectionStatus = 'UPCOMING' | 'PENDING' | 'OVERDUE' | 'SUBMITTED'
 export type InspectionResult = 'PASS' | 'FAIL'
 export type IssueStatus = 'IN_PROGRESS' | 'AWAITING_ACCEPTANCE' | 'AWAITING_REVIEW' | 'CLOSED'
 export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW' | 'REASSIGN'
@@ -34,6 +34,7 @@ export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; us
 export interface ChecklistItem { title: string; area: string; createsIssue: boolean; requiresPhotoOnFailure: boolean }
 export interface ChecklistFields { title: string; items: ChecklistItem[] }
 export interface ChecklistTemplate extends ChecklistFields { id: string; version: number }
+export interface RoutineRound { name: string; startsAt: string; endsAt: string }
 export interface PlanFields {
   templateId: string
   templateVersion: number
@@ -41,6 +42,7 @@ export interface PlanFields {
   shiftId: string
   startsOn: string
   inspectionType: InspectionType
+  rounds?: RoutineRound[]
 }
 export interface ChecklistPlan extends Omit<PlanFields, 'templateId' | 'templateVersion'> {
   id: string
@@ -61,10 +63,14 @@ export interface InspectionSummary {
   id: string
   storeId: string
   storeName: string
+  storeZoneId?: string
   businessDate: string
   shiftName: string
   title: string
   inspectionType: InspectionType
+  roundNumber?: number
+  roundName?: string | null
+  availableAt?: string | null
   dueAt: string
   status: InspectionStatus
   submittedAt: string | null

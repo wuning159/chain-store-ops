@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
-  type PlanFields, type PlanningWorkspace,
+  type PlanFields, type PlanningWorkspace, type RoutineRound,
 } from '../api'
 import { inspectionTypeName } from '../presentation'
 
@@ -11,6 +11,8 @@ type DraftItem = ChecklistItem & { key: number }
 
 const MAX_ITEMS = 100
 const MAX_TEXT_LENGTH = 100
+const MAX_ROUNDS = 12
+const MAX_ROUND_NAME_LENGTH = 60
 const emit = defineEmits<{ changed: [] }>()
 const workspace = ref<PlanningWorkspace>()
 const loading = ref(false)
@@ -24,6 +26,7 @@ const templateToEdit = ref<ChecklistTemplate>()
 const planToEdit = ref<ChecklistPlan>()
 const templateTitle = ref('')
 const items = ref<DraftItem[]>([])
+const rounds = ref<(RoutineRound & { key: number })[]>([])
 let nextItemKey = 0
 const planFields = ref<Omit<PlanFields, 'templateVersion'>>({
   storeId: '', shiftId: '', templateId: '', startsOn: '', inspectionType: 'CLOSING',
@@ -99,10 +102,16 @@ function selectStore() {
   planFields.value.startsOn = activeStore.value?.businessDate ?? ''
 }
 
+function addRound() {
+  rounds.value.push({ key: nextItemKey++, name: '', startsAt: '', endsAt: '' })
+}
+
 function openPlan() {
   planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
   planFields.value.storeId = eligibleStores.value[0]?.id ?? ''
   planFields.value.inspectionType = 'CLOSING'
+  rounds.value = []
+  addRound()
   selectStore()
   void open('publish')
 }
@@ -130,11 +139,16 @@ async function save() {
         feedback.value = '模板版本已保存。'
         break
       }
-      case 'publish':
+      case 'publish': {
         if (!selectedTemplate.value) return
-        await api.publishPlan({ ...planFields.value, templateVersion: selectedTemplate.value.version })
+        const payload = { ...planFields.value, templateVersion: selectedTemplate.value.version }
+        if (payload.inspectionType === 'ROUTINE') {
+          payload.rounds = rounds.value.map(({ name, startsAt, endsAt }) => ({ name, startsAt, endsAt }))
+        }
+        await api.publishPlan(payload)
         feedback.value = '计划已发布。'
         break
+      }
       case 'version':
         if (!planToEdit.value || !latestPlanTemplate.value) return
         await api.updatePlanVersion(planToEdit.value.id, latestPlanTemplate.value.version)
@@ -167,7 +181,7 @@ onMounted(load)
   <div class="planning-view">
     <header class="page-heading">
       <h1>检查模板与计划</h1>
-      <p>配置检查模板，按门店营业日和班次下发开店、闭店检查。</p>
+      <p>按门店营业日和班次发布开店、营业中和闭店检查。</p>
     </header>
 
     <p v-if="feedback" class="notice" role="status">{{ feedback }}</p>
@@ -213,7 +227,12 @@ onMounted(load)
             <tbody>
               <tr v-for="plan in workspace.plans" :key="plan.id">
                 <th scope="row">{{ plan.title }}</th>
-                <td>{{ inspectionTypeName(plan.inspectionType) }}</td>
+                <td>
+                  {{ inspectionTypeName(plan.inspectionType) }}
+                  <ul v-if="plan.rounds?.length" class="round-list">
+                    <li v-for="round in plan.rounds" :key="round.startsAt"><small>{{ round.name }} · {{ round.startsAt.slice(0, 5) }}–{{ round.endsAt.slice(0, 5) }}</small></li>
+                  </ul>
+                </td>
                 <td>{{ storeName(plan.storeId) }} · {{ shiftName(plan.shiftId) }}</td>
                 <td>
                   <div>{{ plan.startsOn }} 起</div>
@@ -270,6 +289,7 @@ onMounted(load)
             <select id="plan-type" v-model="planFields.inspectionType" aria-describedby="plan-deadline">
               <option value="CLOSING">闭店检查</option>
               <option value="OPENING">开店检查</option>
+              <option value="ROUTINE">营业中巡检</option>
             </select>
             <label for="plan-template">检查模板</label>
             <select id="plan-template" v-model="planFields.templateId" required>
@@ -283,9 +303,34 @@ onMounted(load)
             <select id="plan-shift" v-model="planFields.shiftId" required>
               <option v-for="shift in availableShifts" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
             </select>
-            <p id="plan-deadline" class="field-hint">{{ inspectionTypeName(planFields.inspectionType) }}以班次{{ planFields.inspectionType === 'OPENING' ? '开始' : '结束' }}时间为截止。</p>
+            <p v-if="planFields.inspectionType === 'ROUTINE'" id="plan-deadline" class="field-hint">按所选门店的当地时间填写每轮的开始和截止时间，同一计划内的时段不能重叠。</p>
+            <p v-else id="plan-deadline" class="field-hint">{{ inspectionTypeName(planFields.inspectionType) }}以班次{{ planFields.inspectionType === 'OPENING' ? '开始' : '结束' }}时间为截止。</p>
             <label for="plan-start">开始营业日</label>
             <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
+            <template v-if="planFields.inspectionType === 'ROUTINE'">
+              <fieldset v-for="(round, index) in rounds" :key="round.key" class="checklist-item">
+                <legend>巡检轮次 {{ index + 1 }}</legend>
+                <div class="item-fields">
+                  <label>
+                    轮次名称
+                    <input v-model.trim="round.name" :maxlength="MAX_ROUND_NAME_LENGTH" required>
+                  </label>
+                  <label>
+                    开始时间
+                    <input v-model="round.startsAt" type="time" required>
+                  </label>
+                  <label>
+                    截止时间
+                    <input v-model="round.endsAt" type="time" required>
+                  </label>
+                </div>
+                <div class="row-actions item-options">
+                  <button class="btn remove-item" type="button" :disabled="rounds.length === 1"
+                    :aria-label="'移除轮次 ' + (index + 1)" @click="rounds.splice(index, 1)">移除</button>
+                </div>
+              </fieldset>
+              <button class="btn add-item" type="button" :disabled="rounds.length >= MAX_ROUNDS" @click="addRound">添加轮次</button>
+            </template>
           </template>
           <template v-else-if="planToEdit">
             <p class="plan-context">{{ planToEdit.title }} · {{ inspectionTypeName(planToEdit.inspectionType) }} · {{ storeName(planToEdit.storeId) }} · {{ shiftName(planToEdit.shiftId) }}</p>
@@ -316,6 +361,7 @@ thead { background: var(--bg-subtle); }
 th, td { padding: 9px 16px; border-top: 1px solid var(--border-subtle); text-align: start; }
 th { font-weight: 650; }
 td, small { color: var(--ink-secondary); }
+.round-list { padding: 0; margin: 4px 0 0; list-style: none; }
 .row-actions .btn { white-space: nowrap; }
 .planning-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; }
 .planning-dialog::backdrop { background: #18212b8c; }

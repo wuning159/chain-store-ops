@@ -1,20 +1,38 @@
-import type { InspectionStatus, InspectionType, IssueSummary } from './api'
+import type { InspectionStatus, InspectionSummary, InspectionType, IssueSummary } from './api'
 
-const dateTime = new Intl.DateTimeFormat('zh-CN', {
+const DEFAULT_ZONE = 'Asia/Shanghai'
+const dateTimeOptions = {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-  hourCycle: 'h23', timeZone: 'Asia/Shanghai',
-})
+  hourCycle: 'h23',
+} as const
+const defaultDateTime = new Intl.DateTimeFormat('zh-CN', { ...dateTimeOptions, timeZone: DEFAULT_ZONE })
+const dateTimeFormats = new Map([[DEFAULT_ZONE, defaultDateTime]])
+export const INSPECTION_REFRESH_MS = 30_000
 
-export function formatDateTime(value: string | null | undefined) {
-  return value ? dateTime.format(new Date(value)) : '—'
+export function formatDateTime(value: string | null | undefined, timeZone = DEFAULT_ZONE) {
+  if (!value) return '—'
+  let formatter = dateTimeFormats.get(timeZone)
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat('zh-CN', { ...dateTimeOptions, timeZone })
+    } catch {
+      formatter = defaultDateTime
+    }
+    dateTimeFormats.set(timeZone, formatter)
+  }
+  return formatter.format(new Date(value))
 }
 
 export function inspectionTypeName(type: InspectionType) {
-  return type === 'OPENING' ? '开店检查' : '闭店检查'
+  return { OPENING: '开店检查', CLOSING: '闭店检查', ROUTINE: '营业中巡检' }[type]
 }
 
 export function inspectionStatus(status: InspectionStatus) {
-  return { PENDING: '未提交', OVERDUE: '逾期未交', SUBMITTED: '已提交' }[status]
+  return { UPCOMING: '待开始', PENDING: '未提交', OVERDUE: '逾期未交', SUBMITTED: '已提交' }[status]
+}
+
+export function inspectionWindow(item: InspectionSummary) {
+  return `开始 ${formatDateTime(item.availableAt, item.storeZoneId)} · 截止 ${formatDateTime(item.dueAt, item.storeZoneId)}`
 }
 
 export function issueStatus(issue: Pick<IssueSummary, 'status' | 'reworkRequired'>) {

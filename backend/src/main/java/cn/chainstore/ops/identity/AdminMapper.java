@@ -1,5 +1,6 @@
 package cn.chainstore.ops.identity;
 
+import java.time.LocalTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
@@ -10,6 +11,22 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 interface AdminMapper {
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM inspection_plan_rounds r JOIN closing_plans p ON p.id = r.plan_id
+            CROSS JOIN (SELECT CAST(#{cutoff} AS time) AS boundary) b
+            WHERE p.store_id = #{storeId}
+              AND (p.ends_before IS NULL OR p.ends_before > GREATEST(p.starts_on, (
+                  SELECT max(i.business_date) + 1 FROM inspections i WHERE i.plan_id = p.id
+              )))
+              AND (
+                (r.starts_at < r.ends_at AND b.boundary > r.starts_at AND b.boundary < r.ends_at)
+                OR (r.starts_at > r.ends_at AND (b.boundary > r.starts_at OR b.boundary < r.ends_at))
+              )
+        )
+        """)
+    boolean splitsUpcomingInspectionRound(@Param("storeId") String storeId, @Param("cutoff") LocalTime cutoff);
+
     @Select("""
         SELECT id, organization_id, store_id, username, display_name, role, enabled, can_manage,
                must_change_password, session_version

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type InspectionDetail } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
-import { formatDateTime, inspectionStatus, inspectionTypeName } from '../presentation'
+import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow } from '../presentation'
 
 type DraftItem = InspectionDetail['items'][number] & { uploading: boolean }
 
@@ -96,7 +96,14 @@ async function submit() {
   }
 }
 
-onMounted(refresh)
+let refreshTimer: number | undefined
+onMounted(() => {
+  void refresh()
+  refreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && !reading.value && inspection.value?.status === 'UPCOMING') void refresh()
+  }, INSPECTION_REFRESH_MS)
+})
+onUnmounted(() => window.clearInterval(refreshTimer))
 </script>
 
 <template>
@@ -112,10 +119,11 @@ onMounted(refresh)
     <template v-if="inspection">
       <header class="page-heading inspection-heading">
         <div>
-          <p class="eyebrow">{{ inspectionTypeName(inspection.inspectionType) }} · {{ inspection.storeName }} · {{ inspection.businessDate }} · {{ inspection.shiftName }}</p>
+          <p class="eyebrow">{{ inspectionTypeName(inspection.inspectionType) }}<template v-if="inspection.roundName"> · {{ inspection.roundName }}</template> · {{ inspection.storeName }} · {{ inspection.businessDate }} · {{ inspection.shiftName }}</p>
           <h1>{{ inspection.title }}</h1>
-          <p v-if="inspection.submittedAt" class="inspection-time">提交于 {{ formatDateTime(inspection.submittedAt) }}</p>
-          <p v-else class="inspection-time">应交时间 {{ formatDateTime(inspection.dueAt) }}</p>
+          <p v-if="inspection.availableAt" class="inspection-time">{{ inspectionWindow(inspection) }}</p>
+          <p v-if="inspection.submittedAt" class="inspection-time">提交于 {{ formatDateTime(inspection.submittedAt, inspection.storeZoneId) }}</p>
+          <p v-else-if="!inspection.availableAt" class="inspection-time">应交时间 {{ formatDateTime(inspection.dueAt, inspection.storeZoneId) }}</p>
         </div>
         <span class="badge" :class="`inspection-${inspection.status.toLowerCase()}`">
           {{ inspectionStatus(inspection.status) }}

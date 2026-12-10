@@ -3,6 +3,7 @@ package cn.chainstore.ops.closing;
 import static cn.chainstore.ops.closing.ClosingApi.*;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -12,8 +13,10 @@ import org.apache.ibatis.annotations.Param;
 interface ClosingMapper {
     record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore, InspectionType inspectionType) {}
     record PlanTarget(String id, String organizationId) {}
-    record Check(String id, String storeId, String storeName, String shiftId, String shiftName, String title,
-                 LocalDate businessDate, InspectionType inspectionType, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
+    record PlanRound(int roundNumber, String name, LocalTime startsAt, LocalTime endsAt) {}
+    record Check(String id, String storeId, String storeName, String storeZoneId, String shiftId, String shiftName,
+                 String title, LocalDate businessDate, InspectionType inspectionType, int roundNumber, String roundName,
+                 OffsetDateTime availableAt, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
     record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
                  String storeName, LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
                  String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,
@@ -30,11 +33,14 @@ interface ClosingMapper {
     List<PlanTarget> planTargets();
     String planOrganization(@Param("id") String id);
     Plan plan(@Param("id") String id);
+    List<PlanRound> planRounds(@Param("planId") String planId);
     int insertDemoPlan(@Param("id") String id, @Param("storeId") String storeId,
                        @Param("shiftId") String shiftId, @Param("startsOn") LocalDate startsOn);
     int insertDemoItems(@Param("planId") String planId);
     int generateInspection(@Param("id") String id, @Param("planId") String planId,
-                           @Param("businessDate") LocalDate businessDate, @Param("dueAt") OffsetDateTime dueAt);
+                           @Param("businessDate") LocalDate businessDate, @Param("roundNumber") int roundNumber,
+                           @Param("roundName") String roundName, @Param("availableAt") OffsetDateTime availableAt,
+                           @Param("dueAt") OffsetDateTime dueAt);
 
     List<Check> inspections(@Param("storeId") String storeId, @Param("date") LocalDate date);
     Check inspection(@Param("id") String id);

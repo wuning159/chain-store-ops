@@ -15,6 +15,10 @@
                GREATEST(p.starts_on, (SELECT max(i.business_date) + 1 FROM inspections i WHERE i.plan_id = p.id)) AS next_date
         FROM closing_plans p WHERE p.id = #{id}
     </select>
+    <select id="planRounds" resultType="cn.chainstore.ops.closing.ClosingMapper$PlanRound">
+        SELECT round_number, name, starts_at, ends_at
+        FROM inspection_plan_rounds WHERE plan_id = #{planId} ORDER BY round_number
+    </select>
     <insert id="insertDemoPlan">
         INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on)
         VALUES (#{id}, #{storeId}, #{shiftId}, '闭店检查', 1, #{startsOn})
@@ -30,10 +34,11 @@
     <insert id="generateInspection">
         WITH generated AS (
             INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name,
-                                     template_version, due_at, inspection_type)
+                                     template_version, due_at, inspection_type, round_number, round_name, available_at)
             SELECT #{id}, p.id, p.store_id, p.shift_id, #{businessDate},
                    COALESCE(r.title, p.title), s.name, COALESCE(r.template_version, p.template_version), #{dueAt},
-                   p.inspection_type
+                   p.inspection_type, #{roundNumber}, #{roundName,jdbcType=VARCHAR},
+                   #{availableAt,jdbcType=TIMESTAMP_WITH_TIMEZONE}
             FROM closing_plans p JOIN store_shifts s ON s.id = p.shift_id
             LEFT JOIN LATERAL (
                 SELECT title, template_version FROM closing_plan_revisions
@@ -47,7 +52,7 @@
                   SELECT 1 FROM closing_plan_items t
                   WHERE t.plan_id = p.id AND t.template_version = COALESCE(r.template_version, p.template_version)
               )
-            ON CONFLICT (plan_id, business_date) DO NOTHING
+            ON CONFLICT (plan_id, business_date, round_number) DO NOTHING
             RETURNING id, plan_id, store_id, template_version
         )
         INSERT INTO inspection_items (id, inspection_id, store_id, position, title, area, creates_issue, requires_photo_on_failure)
@@ -56,8 +61,8 @@
     </insert>
 
     <sql id="inspectionQuery">
-        SELECT i.id, i.store_id, s.name AS store_name, i.shift_id, i.shift_name, i.title,
-               i.business_date, i.inspection_type, i.due_at, i.submitted_at
+        SELECT i.id, i.store_id, s.name AS store_name, s.zone_id AS store_zone_id, i.shift_id, i.shift_name, i.title,
+               i.business_date, i.inspection_type, i.round_number, i.round_name, i.available_at, i.due_at, i.submitted_at
         FROM inspections i JOIN stores s ON s.id = i.store_id
     </sql>
     <select id="inspections" resultType="cn.chainstore.ops.closing.ClosingMapper$Check">

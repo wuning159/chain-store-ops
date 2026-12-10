@@ -1,6 +1,7 @@
 package cn.chainstore.ops.closing;
 
 import cn.chainstore.ops.closing.ClosingApi.InspectionType;
+import cn.chainstore.ops.closing.RoutineRounds.TimeWindow;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -24,7 +25,13 @@ final class PlanningApi {
     record ShiftOption(String id, String storeId, String name) {}
     record TemplateView(String id, String title, int version, List<TemplateItem> items) {}
     record PlanView(String id, String storeId, String shiftId, String templateId, String title, int version,
-                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType) {}
+                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType,
+                    List<TimeWindow> rounds) {
+        PlanView(PlanningMapper.PlanRow plan, List<TimeWindow> rounds) {
+            this(plan.id(), plan.storeId(), plan.shiftId(), plan.templateId(), plan.title(), plan.version(),
+                plan.startsOn(), plan.revisionStartsOn(), plan.endsBefore(), plan.inspectionType(), rounds);
+        }
+    }
 
     record TemplateItem(@NotBlank(message = "请输入检查项名称") @Size(max = MAX_TEXT) String title,
                         @NotBlank(message = "请输入检查区域") @Size(max = MAX_TEXT) String area,
@@ -41,10 +48,15 @@ final class PlanningApi {
                      @NotBlank(message = "请选择门店") @Size(max = MAX_ID) String storeId,
                      @NotBlank(message = "请选择执行班次") @Size(max = MAX_ID) String shiftId,
                      @NotNull(message = "请选择开始营业日") LocalDate startsOn,
-                     InspectionType inspectionType) {
+                     InspectionType inspectionType,
+                     @Size(max = RoutineRounds.MAX_ROUNDS, message = "每天最多设置 12 轮巡检")
+                     List<@NotNull @Valid TimeWindow> rounds) {
         PlanInput {
             if (inspectionType == null) {
                 inspectionType = InspectionType.CLOSING;
+            }
+            if (rounds == null) {
+                rounds = List.of();
             }
         }
     }

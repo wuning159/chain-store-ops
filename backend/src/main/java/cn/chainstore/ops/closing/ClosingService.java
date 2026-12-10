@@ -86,6 +86,9 @@ class ClosingService {
         if (check.submittedAt() != null) {
             throw conflict("这份检查已提交");
         }
+        if (isUpcoming(check, now())) {
+            throw conflict("本轮巡检尚未开始");
+        }
 
         var items = mapper.items(id);
         var submissions = new HashMap<String, ItemSubmission>();
@@ -252,12 +255,20 @@ class ClosingService {
         InspectionStatus status = InspectionStatus.PENDING;
         if (check.submittedAt() != null) {
             status = InspectionStatus.SUBMITTED;
+        } else if (isUpcoming(check, at)) {
+            status = InspectionStatus.UPCOMING;
         } else if (at.isAfter(check.dueAt())) {
             status = InspectionStatus.OVERDUE;
         }
-        var actions = eligible && check.submittedAt() == null ? List.of(Action.SUBMIT) : List.<Action>of();
-        return new InspectionSummary(check.id(), check.storeId(), check.storeName(), check.businessDate(), check.shiftName(),
-            check.title(), check.inspectionType(), check.dueAt(), status, check.submittedAt(), actions);
+        var actions = eligible && (status == InspectionStatus.PENDING || status == InspectionStatus.OVERDUE)
+            ? List.of(Action.SUBMIT) : List.<Action>of();
+        return new InspectionSummary(check.id(), check.storeId(), check.storeName(), check.storeZoneId(),
+            check.businessDate(), check.shiftName(), check.title(), check.inspectionType(), check.roundNumber(),
+            check.roundName(), check.availableAt(), check.dueAt(), status, check.submittedAt(), actions);
+    }
+
+    private static boolean isUpcoming(Check check, OffsetDateTime at) {
+        return check.availableAt() != null && at.isBefore(check.availableAt());
     }
 
     private Issue requireIssue(Account actor, String id) {

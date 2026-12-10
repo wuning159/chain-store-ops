@@ -23,7 +23,7 @@
 
 Xunban helps chain stores get set up and run daily checks. Headquarters configures stores, shifts, and accounts, then publishes check plans using reusable templates. Store teams complete their checks and follow up on issues across shifts until the manager signs off.
 
-The current workflow covers restaurant opening and closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
+The current workflow covers restaurant opening checks, in-service inspections, and closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
 
 ## Workspaces
 
@@ -31,7 +31,7 @@ The current workflow covers restaurant opening and closing checks. You can run i
 | --- | --- |
 | **Headquarters** | Publish daily check plans by store and shift, then track submissions and open issues by business date. Authorized account administrators can set up stores and shifts, onboard staff with temporary passwords, and disable accounts. |
 | **Store manager** | Compare the original and follow-up photos, then approve the fix or return it with a reason. Reassign an issue that is in progress or awaiting handover to another employee at the same store. |
-| **Store staff** | Complete opening and closing checklists, photograph a finding, and fix it during the shift or hand it over with notes for the next shift. |
+| **Store staff** | Complete opening, in-service, and closing checks. Photograph a finding and fix it during the shift or hand it over with notes for the next shift. |
 
 ## Quick start
 
@@ -57,10 +57,12 @@ Open the address printed by Vite, usually [localhost:5173](http://localhost:5173
 ### Set up a new store and publish its first check
 
 1. Sign in as `hq`. Open **Stores and accounts (门店与账号)** to create a store, add a shift, and create an employee account with a temporary password. The employee changes the password on first sign-in.
-2. Open **Check plans (检查计划)**. Create a checklist template, select an opening or closing check, and publish a daily plan for the new store and shift. If the plan starts on the store's current business date, the first check is available immediately in the employee's workspace.
+2. Open **Check plans (检查计划)**. Create a checklist template, select a check type, and publish a daily plan for the new store and shift. A plan starting on the store's current business date creates that day's tasks immediately.
 3. Sign in as the new employee, change the temporary password, and submit the check from the workspace.
 
 To try an opening check with the demo store, publish a plan for the morning shift as `hq`, then sign in as `morning` to submit it. Opening checks are due at the start of the assigned shift. Closing checks are due at its end. Both use the same templates, issue workflow, and manager review.
+
+Select **In-service inspection (营业中巡检)** to schedule multiple rounds in one plan. Staff can see when each round opens and when it is due. Store managers and headquarters track each round by business date.
 
 Headquarters can switch template versions or stop issuing checks. Changes to active plans take effect on the next business date. Future plans use their scheduled start date. Checks already issued retain their original items and version.
 

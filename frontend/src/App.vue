@@ -48,20 +48,26 @@ function sessionExpired() {
   void api.csrf().catch(() => {})
 }
 
-async function refreshWorkspace() {
+async function refreshWorkspace(background = false) {
   if (!account.value || account.value.mustChangePassword) return
+  if (background && workspaceRequest) return
   workspaceRequest?.abort()
   const request = new AbortController()
   workspaceRequest = request
-  workspaceLoading.value = true
-  workspaceError.value = ''
+  if (!background) {
+    workspaceLoading.value = true
+    workspaceError.value = ''
+  }
   try {
     const data = await api.workspace(businessDate.value, request.signal)
     if (!request.signal.aborted) workspace.value = data
   } catch (error) {
-    if (!request.signal.aborted) workspaceError.value = messageFor(error)
+    if (!background && !request.signal.aborted) workspaceError.value = messageFor(error)
   } finally {
-    if (!request.signal.aborted) workspaceLoading.value = false
+    if (workspaceRequest === request) {
+      workspaceRequest = undefined
+      workspaceLoading.value = false
+    }
   }
 }
 
@@ -243,6 +249,7 @@ onUnmounted(() => {
         :business-date="businessDate"
         @date-change="changeDate"
         @refresh="refreshWorkspace"
+        @refresh-routine="refreshWorkspace(true)"
       />
       <template v-else-if="route.name === 'admin'">
         <component :is="Component" v-if="account.canManage" @changed="refreshWorkspace" />

@@ -12,9 +12,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -389,6 +391,7 @@ class ClosingWorkflowTest {
         generation.generate();
         assertThat(read(staff, "/api/workspace?businessDate=2026-06-14").path("inspections").size()).isZero();
         onlyInspection(staff, "2026-06-13");
+        verifyRoutineChecks(hq, staff, storeId, shiftId, templateId);
     }
 
     private JsonNode onlyInspection(Client staff, String date) throws Exception {
@@ -445,6 +448,101 @@ class ClosingWorkflowTest {
             .filter(row -> storeId.equals(row.path("storeId").asText()) && "OPENING".equals(row.path("inspectionType").asText()))
             .findFirst().orElseThrow().path("id").asText();
         write(hq, "/api/planning/plans/" + planId + "/stop", Map.of(), 204);
+    }
+
+    private void verifyRoutineChecks(Client hq, Client staff, String storeId, String shiftId, String templateId)
+            throws Exception {
+        var date = "2026-06-14";
+        var rounds = List.of(
+            Map.of("name", "午间巡检", "startsAt", "11:00", "endsAt", "11:45"),
+            Map.of("name", "夜间巡检", "startsAt", "23:45", "endsAt", "00:15"),
+            Map.of("name", "凌晨巡检", "startsAt", "05:30", "endsAt", "06:00"));
+        var plan = Map.of("storeId", storeId, "shiftId", shiftId, "templateId", templateId, "templateVersion", 1,
+            "startsOn", date, "inspectionType", "ROUTINE", "rounds", rounds);
+        String plansPath = "/api/planning/plans";
+        var invalid = new HashMap<String, Object>(plan);
+        invalid.put("rounds", List.of(rounds.getFirst(), Map.of("name", "重叠巡检", "startsAt", "11:30", "endsAt", "12:00")));
+        write(hq, plansPath, invalid, 400);
+        invalid.put("rounds", List.of(Map.of("name", "越界巡检", "startsAt", "05:30", "endsAt", "06:30")));
+        write(hq, plansPath, invalid, 400);
+        write(hq, plansPath, plan, 204);
+        write(hq, plansPath, plan, 409);
+        update(hq, "/api/admin/stores/" + storeId,
+            Map.of("name", "南街店", "zoneId", "Asia/Shanghai", "businessDayStart", "11:15"), 409);
+        var configured = read(hq, "/api/planning").path("plans").valueStream()
+            .filter(row -> "ROUTINE".equals(row.path("inspectionType").asText())).findFirst().orElseThrow();
+        assertThat(configured.path("rounds").valueStream().map(row -> row.path("name").asText()).toList())
+            .containsExactly("午间巡检", "夜间巡检", "凌晨巡检");
+        assertThat(LocalTime.parse(configured.path("rounds").get(0).path("startsAt").asText()))
+            .isEqualTo(LocalTime.of(11, 0));
+        String planId = configured.path("id").asText();
+
+        var checks = routineInspections(staff, date);
+        assertThat(checks).extracting(check -> check.path("roundNumber").asInt()).containsExactly(1, 2, 3);
+        assertThat(checks).extracting(check -> check.path("roundName").asText())
+            .containsExactly("午间巡检", "夜间巡检", "凌晨巡检");
+        assertThat(checks).allSatisfy(check -> {
+            assertThat(check.path("status").asText()).isEqualTo("UPCOMING");
+            assertThat(texts(check.path("allowedActions"))).isEmpty();
+        });
+        assertThat(inspectInstant(checks.getFirst(), "availableAt")).isEqualTo(Instant.parse("2026-06-14T03:00:00Z"));
+        assertThat(inspectInstant(checks.get(1), "dueAt")).isEqualTo(Instant.parse("2026-06-14T16:15:00Z"));
+        assertThat(inspectInstant(checks.getLast(), "dueAt")).isEqualTo(Instant.parse("2026-06-14T22:00:00Z"));
+
+        generation.generate();
+        generation.generate();
+        assertThat(routineInspections(staff, date)).extracting(check -> check.path("id").asText())
+            .containsExactlyElementsOf(checks.stream().map(check -> check.path("id").asText()).toList());
+        String firstPath = "/api/inspections/" + checks.getFirst().path("id").asText();
+        String secondPath = "/api/inspections/" + checks.get(1).path("id").asText();
+        var firstItem = read(staff, firstPath).path("items").get(0);
+        var failure = Map.of("items", List.of(Map.of("itemId", firstItem.path("id").asText(),
+            "result", "FAIL", "note", "操作台未清洁")));
+        write(staff, firstPath + "/submit", failure, 409);
+
+        clock.at.set(Instant.parse("2026-06-14T03:00:00Z"));
+        var started = read(staff, firstPath);
+        assertThat(started.path("status").asText()).isEqualTo("PENDING");
+        assertThat(texts(started.path("allowedActions"))).containsExactly("SUBMIT");
+        var issueId = write(staff, firstPath + "/submit", failure, 200)
+            .path("items").get(0).path("issueId").asText();
+        assertThat(issueId).isNotBlank();
+        String issuePath = "/api/issues/" + issueId;
+        var attempt = write(staff, issuePath + "/attempts", fix(attachment(staff.username(), storeId)), 200);
+        var reviewPath = issuePath + "/attempts/" + attempt.path("attempts").get(0).path("id").asText() + "/review";
+        var closed = write(login("south-manager"), reviewPath, Map.of("decision", "APPROVE"), 200);
+        assertThat(closed.path("status").asText()).isEqualTo("CLOSED");
+        assertThat(closed.path("inspection").path("id").asText()).isEqualTo(checks.getFirst().path("id").asText());
+
+        var second = read(staff, secondPath);
+        assertThat(second.path("status").asText()).isEqualTo("UPCOMING");
+        var secondItem = second.path("items").get(0);
+        assertThat(secondItem.path("id").asText()).isNotEqualTo(firstItem.path("id").asText());
+        assertThat(secondItem.path("result").isNull()).isTrue();
+        clock.at.set(Instant.parse("2026-06-14T16:16:00Z"));
+        assertThat(read(staff, secondPath).path("status").asText()).isEqualTo("OVERDUE");
+        var submitted = write(staff, secondPath + "/submit",
+            Map.of("items", List.of(Map.of("itemId", secondItem.path("id").asText(), "result", "PASS"))), 200);
+        assertThat(submitted.path("status").asText()).isEqualTo("SUBMITTED");
+
+        update(hq, plansPath + "/" + planId + "/version", Map.of("templateVersion", 2), 204);
+        clock.at.set(Instant.parse("2026-06-14T22:00:00Z"));
+        generation.generate();
+        var nextDay = routineInspections(staff, "2026-06-15");
+        assertThat(nextDay).extracting(check -> check.path("roundNumber").asInt()).containsExactly(1, 2, 3);
+        assertThat(nextDay).extracting(check -> check.path("title").asText()).containsOnly("门店闭店检查新版");
+        var firstHistory = read(staff, firstPath);
+        assertThat(firstHistory.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
+        assertThat(inspectInstant(firstHistory, "availableAt")).isEqualTo(inspectInstant(checks.getFirst(), "availableAt"));
+    }
+
+    private List<JsonNode> routineInspections(Client staff, String date) throws Exception {
+        return read(staff, "/api/workspace?businessDate=" + date).path("inspections").valueStream()
+            .filter(check -> "ROUTINE".equals(check.path("inspectionType").asText())).toList();
+    }
+
+    private Instant inspectInstant(JsonNode check, String field) {
+        return OffsetDateTime.parse(check.path(field).asText()).toInstant();
     }
 
     private void seedOtherStaff() {

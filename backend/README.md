@@ -2,6 +2,8 @@
 
 需要 Java 21、PostgreSQL 18 和可访问的 MinIO 私有桶。首次启动由 Flyway 创建表。先为本地演示准备独立数据库和可迁移的账户，在 MinIO 中创建私有桶，并给应用身份该桶中 `photos/` 对象的上传、读取和删除权限。
 
+从 V6 升级到支持多轮巡检的 V7 时，先停止旧后端实例，再启动新版执行迁移。V7 将派单唯一约束改为计划、营业日和轮次，旧版的派单 SQL 使用原约束。
+
 ## 初始化管理员
 
 使用正式数据库首次启动时，配置 `CHAINSTORE_BOOTSTRAP_USERNAME` 与 `CHAINSTORE_BOOTSTRAP_PASSWORD` 创建初始管理员。可通过 `CHAINSTORE_BOOTSTRAP_ORGANIZATION` 指定组织名称。临时密码至少 10 个字符，UTF-8 长度不超过 72 字节。首次登录后修改临时密码，再从「门店与账号」添加门店与成员。初始化完成后可从部署配置移除这两个初始化变量。

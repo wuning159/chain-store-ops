@@ -3,13 +3,18 @@ package cn.chainstore.ops.closing;
 import static cn.chainstore.ops.closing.PlanningApi.*;
 import static cn.chainstore.ops.common.ApiException.*;
 
+import cn.chainstore.ops.closing.ClosingApi.InspectionType;
+import cn.chainstore.ops.closing.PlanningMapper.PlanRow;
+import cn.chainstore.ops.closing.PlanningMapper.RoundRow;
 import cn.chainstore.ops.closing.PlanningMapper.TemplateHead;
 import cn.chainstore.ops.identity.Account;
 import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Role;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +41,11 @@ class PlanningService {
             .map(store -> new StoreOption(store.id(), store.name(), identity.businessDate(store, at))).toList();
         var templates = mapper.templates(actor.organizationId()).stream()
             .map(row -> new TemplateView(row.id(), row.title(), row.version(), mapper.items(row.id(), row.version()))).toList();
-        return new Overview(stores, mapper.shifts(actor.organizationId()), templates, mapper.plans(actor.organizationId()));
+        var roundsByPlan = mapper.rounds(actor.organizationId()).stream().collect(Collectors.groupingBy(RoundRow::planId,
+            Collectors.mapping(RoundRow::window, Collectors.toList())));
+        var plans = mapper.plans(actor.organizationId()).stream()
+            .map(plan -> new PlanView(plan, roundsByPlan.getOrDefault(plan.id(), List.of()))).toList();
+        return new Overview(stores, mapper.shifts(actor.organizationId()), templates, plans);
     }
 
     @Transactional
@@ -67,6 +76,11 @@ class PlanningService {
         lockForWrite(actor);
         var store = identity.requireStore(actor, input.storeId());
         identity.shift(store.id(), input.shiftId());
+        if (input.inspectionType() != InspectionType.ROUTINE && !input.rounds().isEmpty()) {
+            throw badRequest("只有营业中巡检计划可以设置轮次");
+        }
+        var rounds = input.inspectionType() == InspectionType.ROUTINE ? RoutineRounds.validate(store, input.rounds())
+            : List.<RoutineRounds.TimeWindow>of();
         var today = identity.businessDate(store, clock.instant());
         if (input.startsOn().isBefore(today)) {
             throw badRequest("开始日期不能早于门店当前营业日");
@@ -77,6 +91,9 @@ class PlanningService {
         }
         String id = UUID.randomUUID().toString();
         mapper.createPlan(id, input, version.title());
+        for (int index = 0; index < rounds.size(); index++) {
+            mapper.createRound(id, index + 1, rounds.get(index));
+        }
         scheduleVersion(id, input.startsOn(), version);
         if (today.equals(input.startsOn())) {
             generation.generatePlan(id);
@@ -119,7 +136,7 @@ class PlanningService {
         mapper.recordRevision(planId, date, version);
     }
 
-    private LocalDate nextEffectiveDate(Account actor, PlanView plan) {
+    private LocalDate nextEffectiveDate(Account actor, PlanRow plan) {
         var store = identity.requireStore(actor, plan.storeId());
         var tomorrow = identity.businessDate(store, clock.instant()).plusDays(1);
         return tomorrow.isAfter(plan.startsOn()) ? tomorrow : plan.startsOn();
@@ -133,7 +150,7 @@ class PlanningService {
         return template;
     }
 
-    private PlanView requireManagedPlan(Account actor, String id) {
+    private PlanRow requireManagedPlan(Account actor, String id) {
         var plan = mapper.plan(actor.organizationId(), id);
         if (plan == null) {
             throw notFound("检查计划不存在");

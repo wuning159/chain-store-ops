@@ -50,8 +50,13 @@ class AdminService {
     @Transactional
     public void updateStore(Account actor, String id, StoreInput input) {
         lockForWrite(actor);
-        identity.requireStore(actor, id);
-        mapper.updateById(toStore(actor, id, input));
+        var previous = identity.requireStore(actor, id);
+        var updated = toStore(actor, id, input);
+        if (!previous.businessDayStart().equals(updated.businessDayStart())
+                && admin.splitsUpcomingInspectionRound(id, updated.businessDayStart())) {
+            throw conflict("新营业日切换时间落在巡检轮次内，请先停止该巡检计划");
+        }
+        mapper.updateById(updated);
     }
 
     @Transactional

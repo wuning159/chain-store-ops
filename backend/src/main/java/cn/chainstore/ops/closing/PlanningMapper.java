@@ -2,7 +2,10 @@ package cn.chainstore.ops.closing;
 
 import static cn.chainstore.ops.closing.PlanningApi.*;
 
+import cn.chainstore.ops.closing.ClosingApi.InspectionType;
+import cn.chainstore.ops.closing.RoutineRounds.TimeWindow;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -76,10 +79,20 @@ interface PlanningMapper {
         """;
 
     @Select(PLAN_VIEW + "ORDER BY p.starts_on DESC, p.id")
-    List<PlanView> plans(String organizationId);
+    List<PlanRow> plans(String organizationId);
 
     @Select(PLAN_VIEW + "AND p.id = #{id}")
-    PlanView plan(@Param("organizationId") String organizationId, @Param("id") String id);
+    PlanRow plan(@Param("organizationId") String organizationId, @Param("id") String id);
+
+    @Select("""
+        SELECT r.plan_id, r.name, r.starts_at, r.ends_at
+        FROM inspection_plan_rounds r
+        JOIN closing_plans p ON p.id = r.plan_id
+        JOIN stores s ON s.id = p.store_id
+        WHERE s.organization_id = #{organizationId}
+        ORDER BY r.plan_id, r.round_number
+        """)
+    List<RoundRow> rounds(String organizationId);
 
     @Select("""
         SELECT EXISTS (SELECT 1 FROM closing_plans
@@ -95,6 +108,13 @@ interface PlanningMapper {
                 #{input.startsOn}, #{input.templateId}, #{input.inspectionType})
         """)
     void createPlan(@Param("id") String id, @Param("input") PlanInput input, @Param("title") String title);
+
+    @Insert("""
+        INSERT INTO inspection_plan_rounds (plan_id, round_number, name, starts_at, ends_at)
+        VALUES (#{planId}, #{roundNumber}, #{window.name}, #{window.startsAt}, #{window.endsAt})
+        """)
+    void createRound(@Param("planId") String planId, @Param("roundNumber") int roundNumber,
+                     @Param("window") TimeWindow window);
 
     @Insert("""
         INSERT INTO closing_plan_items (plan_id, template_version, position, title, area, creates_issue,
@@ -118,4 +138,13 @@ interface PlanningMapper {
     void stopPlan(@Param("id") String id, @Param("endsBefore") LocalDate endsBefore);
 
     record TemplateHead(String id, String title, int version) {}
+
+    record PlanRow(String id, String storeId, String shiftId, String templateId, String title, int version,
+                   LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType) {}
+
+    record RoundRow(String planId, String name, LocalTime startsAt, LocalTime endsAt) {
+        TimeWindow window() {
+            return new TimeWindow(name, startsAt, endsAt);
+        }
+    }
 }

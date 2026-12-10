@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Account, InspectionSummary, IssueSummary, Workspace } from '../api'
-import { formatDateTime, inspectionStatus, inspectionTypeName, issueStatus } from '../presentation'
+import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow, issueStatus } from '../presentation'
 
 const props = defineProps<{
   account: Account
@@ -15,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'date-change': [date: string]
   refresh: []
+  'refresh-routine': []
 }>()
 
 type BoardFilter = 'all' | 'unsubmitted' | 'open' | 'review'
@@ -27,6 +28,17 @@ const inspections = computed(() => props.workspace?.inspections ?? [])
 const issues = computed(() => props.workspace?.issues ?? [])
 const stores = computed(() => props.workspace?.stores ?? [])
 const singleStoreName = computed(() => stores.value.length === 1 ? stores.value[0]?.name : '')
+let refreshTimer: number | undefined
+
+onMounted(() => {
+  refreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && inspections.value.some((item) =>
+      item.inspectionType === 'ROUTINE' && (item.status === 'UPCOMING' || item.status === 'PENDING')
+    )) emit('refresh-routine')
+  }, INSPECTION_REFRESH_MS)
+})
+
+onUnmounted(() => window.clearInterval(refreshTimer))
 
 watch(() => props.workspace, (workspace) => {
   if (workspace && !workspace.stores.some((store) => store.id === storeId.value)) storeId.value = ''
@@ -88,6 +100,7 @@ function issueTone(issue: IssueSummary) {
 
 function inspectionTone(item: InspectionSummary) {
   if (item.status === 'SUBMITTED') return 'ok'
+  if (item.status === 'UPCOMING') return 'neutral'
   return item.status === 'OVERDUE' ? 'danger' : 'warn'
 }
 
@@ -110,17 +123,17 @@ function changeDate(event: Event) {
     <header class="page-heading workspace-heading" :class="{ 'mobile-heading': !isHq }">
       <div>
         <p class="eyebrow">{{ isHq ? '总部工作台' : singleStoreName || '门店工作台' }}</p>
-        <h1>{{ isHq ? '连锁门店每日运营看板' : isManager ? '本店今日' : '本班待办' }}</h1>
+        <h1>{{ isHq ? '连锁门店每日运营看板' : isManager ? (businessDate ? '本店检查' : '本店今日') : '本班待办' }}</h1>
         <p v-if="!isHq" class="muted workspace-subtitle">
           {{ account.displayName }}<template v-if="workspace"> · 营业日 {{ workspace.businessDate }}</template>
         </p>
       </div>
-      <div v-if="isHq" class="workspace-filters">
+      <div v-if="isHq || isManager" class="workspace-filters">
         <label class="workspace-filter">
           <span>营业日</span>
           <input type="date" :value="businessDate || workspace?.businessDate || ''" @change="changeDate" />
         </label>
-        <label class="workspace-filter">
+        <label v-if="isHq" class="workspace-filter">
           <span>门店</span>
           <select v-model="storeId">
             <option value="">全部门店</option>
@@ -176,7 +189,9 @@ function changeDate(event: Event) {
                       <li v-for="item in store.inspections" :key="item.id" class="record-line">
                         <div class="record-info">
                           <RouterLink class="record-title" :to="`/inspections/${encodeURIComponent(item.id)}`">{{ item.title }}</RouterLink>
-                          <span class="muted">{{ inspectionTypeName(item.inspectionType) }} · {{ item.shiftName }} · {{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : `截止 ${formatDateTime(item.dueAt)}` }}</span>
+                          <span class="muted">{{ inspectionTypeName(item.inspectionType) }}<template v-if="item.roundName"> · {{ item.roundName }}</template> · {{ item.shiftName }}</span>
+                          <span v-if="item.availableAt" class="muted">{{ inspectionWindow(item) }}</span>
+                          <span v-if="item.submittedAt || !item.availableAt" class="muted">{{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt, item.storeZoneId)}` : `截止 ${formatDateTime(item.dueAt, item.storeZoneId)}` }}</span>
                         </div>
                         <span class="badge workspace-badge" :data-tone="inspectionTone(item)">{{ inspectionStatus(item.status) }}</span>
                       </li>
@@ -241,8 +256,9 @@ function changeDate(event: Event) {
               </div>
               <div class="muted mobile-meta">
                 <span v-if="!singleStoreName">{{ item.storeName }}</span>
-                <span>{{ inspectionTypeName(item.inspectionType) }} · {{ item.shiftName }}</span>
-                <span>{{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : `截止 ${formatDateTime(item.dueAt)}` }}</span>
+                <span>{{ inspectionTypeName(item.inspectionType) }}<template v-if="item.roundName"> · {{ item.roundName }}</template> · {{ item.shiftName }}</span>
+                <span v-if="item.availableAt">{{ inspectionWindow(item) }}</span>
+                <span v-if="item.submittedAt || !item.availableAt">{{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt, item.storeZoneId)}` : `截止 ${formatDateTime(item.dueAt, item.storeZoneId)}` }}</span>
               </div>
               <RouterLink :to="`/inspections/${encodeURIComponent(item.id)}`" class="btn mobile-action" :class="{ primary: item.allowedActions.includes('SUBMIT') }">
                 {{ inspectionAction(item) }}

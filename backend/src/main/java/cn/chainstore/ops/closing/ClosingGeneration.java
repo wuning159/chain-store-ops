@@ -1,8 +1,13 @@
 package cn.chainstore.ops.closing;
 
+import static cn.chainstore.ops.closing.ClosingApi.InspectionType.ROUTINE;
+
+import cn.chainstore.ops.closing.ClosingMapper.PlanRound;
 import cn.chainstore.ops.identity.IdentityService;
+import cn.chainstore.ops.identity.Store;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -55,16 +60,27 @@ class ClosingGeneration implements ApplicationRunner {
             }
             var store = identity.store(plan.storeId());
             var shift = identity.shift(store.id(), plan.shiftId());
+            var rounds = plan.inspectionType() == ROUTINE ? mapper.planRounds(planId) : List.<PlanRound>of();
             var today = identity.businessDate(store, clock.instant());
             for (LocalDate date = plan.nextDate(); !date.isAfter(today)
                     && (plan.endsBefore() == null || date.isBefore(plan.endsBefore())); date = date.plusDays(1)) {
-                var dueAt = switch (plan.inspectionType()) {
-                    case OPENING -> identity.shiftStartAt(store, date, shift);
-                    case CLOSING -> identity.dueAt(store, date, shift);
-                };
-                // 唯一键使多个实例重复派单时复用同一营业日的检查。
-                mapper.generateInspection(UUID.randomUUID().toString(), planId, date, dueAt);
+                switch (plan.inspectionType()) {
+                    case OPENING -> mapper.generateInspection(UUID.randomUUID().toString(), planId, date, 1, null, null,
+                        identity.shiftStartAt(store, date, shift));
+                    case CLOSING -> mapper.generateInspection(UUID.randomUUID().toString(), planId, date, 1, null, null,
+                        identity.dueAt(store, date, shift));
+                    case ROUTINE -> generateRounds(planId, store, date, rounds);
+                }
             }
         });
+    }
+
+    private void generateRounds(String planId, Store store, LocalDate date, List<PlanRound> rounds) {
+        // 同一营业日的全部轮次一起提交，补发时可安全从下一营业日继续。
+        for (var round : rounds) {
+            var timing = RoutineRounds.timestamps(store, date, round.startsAt(), round.endsAt());
+            mapper.generateInspection(UUID.randomUUID().toString(), planId, date, round.roundNumber(), round.name(),
+                timing.availableAt(), timing.dueAt());
+        }
     }
 }

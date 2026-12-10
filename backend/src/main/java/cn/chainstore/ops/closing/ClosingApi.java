@@ -13,8 +13,8 @@ final class ClosingApi {
     private static final int MAX_NOTE_LENGTH = 2000;
 
     enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN }
-    enum InspectionType { OPENING, CLOSING }
-    enum InspectionStatus { PENDING, OVERDUE, SUBMITTED }
+    enum InspectionType { OPENING, CLOSING, ROUTINE }
+    enum InspectionStatus { UPCOMING, PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum Result { PASS, FAIL }
     enum Decision { APPROVE, RETURN }
@@ -28,18 +28,20 @@ final class ClosingApi {
     record Workspace(LocalDate businessDate, List<StoreChoice> stores, List<InspectionSummary> inspections,
                      List<IssueSummary> issues) {}
 
-    record InspectionSummary(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
-                             String title, InspectionType inspectionType, OffsetDateTime dueAt,
-                             InspectionStatus status, OffsetDateTime submittedAt, List<Action> allowedActions) {}
+    record InspectionSummary(String id, String storeId, String storeName, String storeZoneId, LocalDate businessDate,
+                             String shiftName, String title, InspectionType inspectionType, int roundNumber,
+                             String roundName, OffsetDateTime availableAt, OffsetDateTime dueAt, InspectionStatus status,
+                             OffsetDateTime submittedAt, List<Action> allowedActions) {}
 
-    record InspectionDetail(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
-                            String title, InspectionType inspectionType, OffsetDateTime dueAt,
-                            InspectionStatus status, OffsetDateTime submittedAt, List<Action> allowedActions,
-                            List<InspectionItem> items) {
+    record InspectionDetail(String id, String storeId, String storeName, String storeZoneId, LocalDate businessDate,
+                            String shiftName, String title, InspectionType inspectionType, int roundNumber,
+                            String roundName, OffsetDateTime availableAt, OffsetDateTime dueAt, InspectionStatus status,
+                            OffsetDateTime submittedAt, List<Action> allowedActions, List<InspectionItem> items) {
         InspectionDetail(InspectionSummary summary, List<InspectionItem> items) {
-            this(summary.id(), summary.storeId(), summary.storeName(), summary.businessDate(), summary.shiftName(),
-                summary.title(), summary.inspectionType(), summary.dueAt(), summary.status(), summary.submittedAt(),
-                summary.allowedActions(), items);
+            this(summary.id(), summary.storeId(), summary.storeName(), summary.storeZoneId(), summary.businessDate(),
+                summary.shiftName(), summary.title(), summary.inspectionType(), summary.roundNumber(), summary.roundName(),
+                summary.availableAt(), summary.dueAt(), summary.status(), summary.submittedAt(), summary.allowedActions(),
+                items);
         }
     }
 

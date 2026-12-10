@@ -197,3 +197,99 @@ test('店员直接访问检查计划时只看到权限提示', async ({ page }) 
   await expect(page.getByRole('alert')).toContainText('总部账号可以配置检查模板和计划')
   await expect(page.getByRole('link', { name: '检查计划', exact: true })).toHaveCount(0)
 })
+
+test('总部为同一营业日发布多轮巡检，店员到点后可以填报', async ({ page }) => {
+  await page.clock.install()
+  const store = { id: 'lunch', name: '港湾店', businessDate }
+  const shift = { id: 'day', storeId: store.id, name: '营业班' }
+  const template = {
+    id: 'routine', title: '营业卫生检查', version: 1,
+    items: [{ title: '确认台面清洁', area: '前厅', createsIssue: true, requiresPhotoOnFailure: false }],
+  }
+  const rounds = [
+    { name: '午餐前', startsAt: '10:00', endsAt: '11:00' },
+    { name: '下午巡检', startsAt: '13:30', endsAt: '14:00' },
+  ]
+  const planning: PlanningWorkspace = { stores: [store], shifts: [shift], templates: [template], plans: [] }
+  const early: InspectionDetail = {
+    id: 'routine-1', storeId: store.id, storeName: store.name, storeZoneId: 'America/New_York',
+    businessDate, shiftName: shift.name, title: template.title, inspectionType: 'ROUTINE',
+    roundNumber: 1, roundName: '午餐前', availableAt: `${businessDate}T15:00:00Z`, dueAt: `${businessDate}T16:00:00Z`,
+    status: 'OVERDUE', submittedAt: null, allowedActions: [],
+    items: [{ ...template.items[0]!, id: 'counter', result: null, note: null, attachmentId: null, issueId: null }],
+  }
+  const late: InspectionDetail = {
+    ...early, id: 'routine-2', roundNumber: 2, roundName: '下午巡检',
+    availableAt: `${businessDate}T18:30:00Z`, dueAt: `${businessDate}T19:00:00Z`, status: 'UPCOMING',
+  }
+  let account = hq
+
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const requestPath = new URL(request.url()).pathname
+    if (requestPath === '/api/csrf') return route.fulfill({ json: csrf })
+    if (requestPath === '/api/session') return route.fulfill({ json: account })
+    if (requestPath === '/api/planning') return route.fulfill({ json: planning })
+    if (requestPath === '/api/workspace') {
+      return route.fulfill({ json: { ...workspace, stores: [store], inspections: planning.plans.length ? [early, late] : [] } })
+    }
+    if (requestPath === '/api/inspections/routine-2') return route.fulfill({ json: late })
+    if (requestPath === '/api/planning/plans' && request.method() === 'POST') {
+      const body = request.postDataJSON()
+      expect(body).toEqual({
+        templateId: template.id, templateVersion: 1, storeId: store.id, shiftId: shift.id,
+        inspectionType: 'ROUTINE', startsOn: businessDate, rounds,
+      })
+      planning.plans.push({ ...body, id: 'routine', title: template.title, version: 1, revisionStartsOn: businessDate, endsBefore: null })
+      return route.fulfill({ status: 204 })
+    }
+    if (requestPath === '/api/inspections/routine-2/submit' && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({ items: [{ itemId: 'counter', result: 'PASS', note: null, attachmentId: null }] })
+      late.items = [{ ...late.items[0]!, result: 'PASS' }]
+      Object.assign(late, { status: 'SUBMITTED', submittedAt: late.dueAt, allowedActions: [] })
+      return route.fulfill({ json: late })
+    }
+    throw new Error('Unexpected API request ' + requestPath)
+  })
+
+  await page.goto('/planning')
+  await page.getByRole('button', { name: '发布计划' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('检查类型').selectOption('ROUTINE')
+  await dialog.getByRole('button', { name: '添加轮次' }).click()
+  for (const [index, round] of rounds.entries()) {
+    const row = dialog.getByRole('group', { name: `巡检轮次 ${index + 1}` })
+    await row.getByLabel('轮次名称').fill(round.name)
+    await row.getByLabel('开始时间').fill(round.startsAt)
+    await row.getByLabel('截止时间').fill(round.endsAt)
+  }
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(page.getByRole('region', { name: '计划列表' })).toContainText('下午巡检 · 13:30–14:00')
+
+  await page.getByRole('link', { name: '巡班工作台' }).click()
+  await expect(page.getByText('待开始', { exact: true })).toBeVisible()
+  await expect(page.getByText('逾期未交', { exact: true })).toBeVisible()
+
+  account = { id: 'staff', displayName: '当班员工', username: 'staff', role: 'STAFF' }
+  early.allowedActions = ['SUBMIT']
+  await page.reload()
+  await expect(page.getByRole('link', { name: '开始营业中巡检' })).toHaveCount(1)
+  await page.getByRole('link', { name: '查看检查单' }).click()
+  await expect(page.getByText('待开始', { exact: true })).toBeVisible()
+  await expect(page.getByText(/开始 .*13:30 · 截止 .*14:00/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '提交营业中巡检' })).toHaveCount(0)
+
+  Object.assign(late, { status: 'PENDING', allowedActions: ['SUBMIT'] })
+  await page.clock.fastForward(30_000)
+  await page.getByRole('radio', { name: '正常' }).check()
+  await page.getByRole('button', { name: '提交营业中巡检' }).click()
+  await expect(page.getByText('已提交', { exact: true })).toBeVisible()
+
+  account = { id: 'manager', displayName: '本店店长', username: 'manager', role: 'MANAGER' }
+  await page.goto('/')
+  const historical = page.waitForRequest((request) =>
+    new URL(request.url()).searchParams.get('businessDate') === '2026-12-09')
+  await page.getByLabel('营业日').fill('2026-12-09')
+  await historical
+  await expect(page.getByRole('heading', { name: '本店检查' })).toBeVisible()
+})
