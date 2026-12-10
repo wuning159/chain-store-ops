@@ -1,0 +1,45 @@
+package cn.chainstore.ops.closing;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+import java.util.List;
+
+final class PlanningApi {
+    private static final int MAX_TEXT = 100;
+    private static final int MAX_ITEMS = 100;
+    private static final int MAX_ID = 64;
+
+    private PlanningApi() {}
+
+    record Overview(List<StoreOption> stores, List<ShiftOption> shifts, List<TemplateView> templates,
+                    List<PlanView> plans) {}
+
+    record StoreOption(String id, String name, LocalDate businessDate) {}
+    record ShiftOption(String id, String storeId, String name) {}
+    record TemplateView(String id, String title, int version, List<TemplateItem> items) {}
+    record PlanView(String id, String storeId, String shiftId, String templateId, String title, int version,
+                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore) {}
+
+    record TemplateItem(@NotBlank(message = "请输入检查项名称") @Size(max = MAX_TEXT) String title,
+                        @NotBlank(message = "请输入检查区域") @Size(max = MAX_TEXT) String area,
+                        @NotNull(message = "请选择是否生成异常单") Boolean createsIssue,
+                        @NotNull(message = "请选择异常时是否需要照片") Boolean requiresPhotoOnFailure) {}
+
+    record TemplateInput(@NotBlank(message = "请输入模板名称") @Size(max = MAX_TEXT) String title,
+                         @NotEmpty(message = "请至少添加一条检查项") @Size(max = MAX_ITEMS)
+                         List<@NotNull @Valid TemplateItem> items,
+                         @Positive(message = "模板版本无效") Integer expectedVersion) {}
+
+    record PlanInput(@NotBlank(message = "请选择模板") @Size(max = MAX_ID) String templateId,
+                     @NotNull(message = "请选择模板版本") @Positive Integer templateVersion,
+                     @NotBlank(message = "请选择门店") @Size(max = MAX_ID) String storeId,
+                     @NotBlank(message = "请选择执行班次") @Size(max = MAX_ID) String shiftId,
+                     @NotNull(message = "请选择开始营业日") LocalDate startsOn) {}
+
+    record VersionInput(@NotNull(message = "请选择模板版本") @Positive Integer templateVersion) {}
+}

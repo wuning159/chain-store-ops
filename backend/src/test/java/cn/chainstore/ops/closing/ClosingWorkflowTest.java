@@ -3,6 +3,7 @@ package cn.chainstore.ops.closing;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.chainstore.ops.identity.Store;
@@ -11,6 +12,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -130,6 +132,8 @@ class ClosingWorkflowTest {
         var firstPhoto = attachment("night");
         var first = write(night, issue + "/attempts", fix(firstPhoto), 200);
         assertThat(first.path("status").asText()).isEqualTo("AWAITING_REVIEW");
+        var replacement = Map.of("accountId", "morning", "shiftId", "morning-shift", "note", "夜班员工调店");
+        write(manager, issue + "/reassignments", replacement, 409);
         String firstReview = issue + "/attempts/" + first.path("attempts").get(0).path("id").asText() + "/review";
         write(hq, firstReview, Map.of("decision", "APPROVE"), 403);
         write(manager, firstReview, Map.of("decision", "RETURN"), 400);
@@ -191,6 +195,203 @@ class ClosingWorkflowTest {
         assertThat(read(hq, "/api/workspace?businessDate=2026-06-10").path("issues").size()).isEqualTo(2);
         assertThat(read(hq, "/api/workspace").path("issues").size()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM attachments WHERE claimed_at IS NOT NULL", Integer.class)).isEqualTo(3);
+
+        String otherIssue = "/api/issues/" + otherIssueId;
+        var oldHandover = write(night, otherIssue + "/handovers",
+            Map.of("targetShiftId", "morning-shift", "done", "已清洁", "next", "把工具放回原位"), 200);
+        var managerView = read(manager, otherIssue);
+        assertThat(texts(managerView.path("allowedActions"))).containsExactly("REASSIGN");
+        assertThat(managerView.path("reassignmentTargets").valueStream()
+            .map(target -> target.path("accountId").asText()).toList())
+            .containsExactlyInAnyOrder("morning", "another-morning");
+        write(hq, otherIssue + "/reassignments", replacement, 403);
+        write(outsider, otherIssue + "/reassignments", replacement, 404);
+        write(manager, otherIssue + "/reassignments",
+            Map.of("accountId", "morning", "shiftId", "night-shift", "note", "选择了错误班次"), 400);
+        var reassigned = write(manager, otherIssue + "/reassignments", replacement, 200);
+        assertThat(reassigned.path("status").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(reassigned.path("assignee").path("id").asText()).isEqualTo("morning");
+        assertThat(reassigned.path("handover").path("cancelledAt").isTextual()).isTrue();
+        assertThat(reassigned.path("handover").path("next").asText()).isEqualTo("把工具放回原位");
+        var event = reassigned.path("timeline").get(2);
+        assertThat(event.path("type").asText()).isEqualTo("REASSIGNED");
+        assertThat(event.path("by").path("id").asText()).isEqualTo("manager");
+        assertThat(event.path("note").asText()).contains("夜班员工调店");
+        String staleAccept = otherIssue + "/handovers/" + oldHandover.path("handover").path("id").asText() + "/accept";
+        write(morning, staleAccept, Map.of(), 409);
+        write(morning, otherIssue + "/handovers",
+            Map.of("targetShiftId", "night-shift", "done", "已归位", "next", "检查工具数量"), 200);
+        write(morning, staleAccept, Map.of(), 409);
+        verifyAdministration(hq, manager, night, issue, otherIssue);
+        verifyPlanning(hq, manager);
+    }
+
+    private void verifyAdministration(Client administrator, Client manager, Client night, String closedIssue,
+                                      String pendingIssue) throws Exception {
+        mvc.perform(get("/api/admin").session(manager.session())).andExpect(status().isForbidden());
+        write(administrator, "/api/admin/stores",
+            Map.of("name", "南街店", "zoneId", "Asia/Shanghai", "businessDayStart", "06:00"), 204);
+        var south = read(administrator, "/api/admin").path("stores").valueStream()
+            .filter(store -> "南街店".equals(store.path("name").asText())).findFirst().orElseThrow();
+        String storeId = south.path("id").asText();
+        write(administrator, "/api/admin/stores/" + storeId + "/shifts",
+            Map.of("name", "早班", "startsAt", "07:00", "endsAt", "15:00"), 204);
+        var shift = read(administrator, "/api/admin").path("shifts").valueStream()
+            .filter(row -> storeId.equals(row.path("storeId").asText())).findFirst().orElseThrow();
+        String shiftId = shift.path("id").asText();
+
+        var transfer = Map.of("displayName", "夜班店员", "role", "STAFF", "storeId", storeId,
+            "shiftIds", List.of(shiftId), "enabled", true, "canManage", false);
+        String nightPath = "/api/admin/users/night";
+        update(administrator, "/api/admin/users/manager", Map.of("displayName", "北街店店长", "role", "MANAGER",
+            "storeId", "north-street", "shiftIds", List.of(), "enabled", false, "canManage", false), 409);
+        write(administrator, "/api/admin/users", Map.of("username", "new-north-staff", "displayName", "待开通夜班店员",
+            "storeId", "north-street", "role", "STAFF", "shiftIds", List.of("night-shift"), "password", PASSWORD), 204);
+        update(administrator, nightPath, transfer, 409);
+        write(manager, pendingIssue + "/reassignments",
+            Map.of("accountId", "another-morning", "shiftId", "morning-shift", "note", "调整店员班次"), 200);
+        update(administrator, nightPath, transfer, 204);
+        mvc.perform(get("/api/workspace").session(night.session())).andExpect(status().isUnauthorized());
+        var transferred = login("night");
+        assertThat(read(transferred, "/api/workspace").path("stores").valueStream()
+            .map(store -> store.path("id").asText()).toList()).containsExactly(storeId);
+        mvc.perform(get(closedIssue).session(transferred.session())).andExpect(status().isNotFound());
+        assertThat(read(manager, closedIssue).path("found").path("by").path("id").asText()).isEqualTo("night");
+
+        write(administrator, "/api/admin/users", Map.of("username", "south-staff", "displayName", "新店店员",
+            "storeId", storeId, "role", "STAFF", "shiftIds", List.of(shiftId), "password", PASSWORD), 204);
+        var newUser = login("south-staff");
+        assertThat(read(newUser, "/api/session").path("mustChangePassword").asBoolean()).isTrue();
+        mvc.perform(get("/api/workspace").session(newUser.session())).andExpect(status().isForbidden());
+        String personalPassword = UUID.randomUUID().toString();
+        write(newUser, "/api/session/password", Map.of("currentPassword", PASSWORD, "newPassword", personalPassword), 204);
+        var active = login("south-staff", personalPassword);
+        var user = read(administrator, "/api/admin").path("users").valueStream()
+            .filter(row -> "south-staff".equals(row.path("username").asText())).findFirst().orElseThrow();
+        write(administrator, "/api/admin/users/" + user.path("id").asText() + "/password", Map.of("password", PASSWORD), 204);
+        mvc.perform(get("/api/session").session(active.session())).andExpect(status().isUnauthorized());
+        var resetSession = login("south-staff");
+        update(administrator, "/api/admin/users/" + user.path("id").asText(),
+            Map.of("displayName", "新店店员", "role", "STAFF", "storeId", storeId,
+                "shiftIds", List.of(), "enabled", false, "canManage", false), 204);
+        mvc.perform(get("/api/session").session(resetSession.session())).andExpect(status().isUnauthorized());
+    }
+
+    private void verifyPlanning(Client hq, Client manager) throws Exception {
+        String planningPath = "/api/planning";
+        String templatesPath = planningPath + "/templates";
+        String plansPath = planningPath + "/plans";
+        mvc.perform(get(planningPath).session(manager.session())).andExpect(status().isForbidden());
+
+        var staff = login("night");
+        var directory = read(hq, planningPath);
+        var store = directory.path("stores").valueStream()
+            .filter(row -> "南街店".equals(row.path("name").asText())).findFirst().orElseThrow();
+        String storeId = store.path("id").asText();
+        String shiftId = directory.path("shifts").valueStream()
+            .filter(row -> storeId.equals(row.path("storeId").asText())).findFirst().orElseThrow()
+            .path("id").asText();
+        assertThat(store.path("businessDate").asText()).isEqualTo("2026-06-11");
+
+        var firstItem = Map.of("title", "清洁操作台", "area", "后厨", "createsIssue", true,
+            "requiresPhotoOnFailure", false);
+        var original = Map.of("title", "门店闭店检查", "items", List.of(firstItem));
+        write(manager, templatesPath, original, 403);
+        write(hq, templatesPath, original, 204);
+        var template = read(hq, planningPath).path("templates").get(0);
+        String templateId = template.path("id").asText();
+        assertThat(template.path("version").asInt()).isEqualTo(1);
+        assertThat(template.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
+
+        jdbc.update("INSERT INTO organizations VALUES ('other-org', '另一品牌')");
+        jdbc.update("""
+            INSERT INTO accounts (id, organization_id, username, display_name, role, password_hash)
+            VALUES ('other-hq', 'other-org', 'other-hq', '另一品牌总部', 'HQ', ?)
+            """, passwords.encode(PASSWORD));
+        var otherHq = login("other-hq");
+        assertThat(read(otherHq, planningPath).path("templates").size()).isZero();
+        write(otherHq, templatesPath, original, 204);
+        var outsideTemplateId = read(otherHq, planningPath).path("templates").get(0).path("id").asText();
+        assertThat(read(hq, planningPath).path("templates").size()).isEqualTo(1);
+        update(otherHq, templatesPath + "/" + templateId,
+            Map.of("title", "越权覆盖", "items", List.of(firstItem), "expectedVersion", 1), 404);
+        write(hq, plansPath, Map.of("templateId", outsideTemplateId, "templateVersion", 1, "storeId", storeId,
+            "shiftId", shiftId, "startsOn", "2026-06-11"), 404);
+        write(otherHq, plansPath, Map.of("templateId", outsideTemplateId, "templateVersion", 1, "storeId", storeId,
+            "shiftId", shiftId, "startsOn", "2026-06-11"), 404);
+        write(hq, plansPath, Map.of("templateId", templateId, "templateVersion", 1, "storeId", storeId,
+            "shiftId", "night-shift", "startsOn", "2026-06-11"), 404);
+
+        var newPlan = Map.of("templateId", templateId, "templateVersion", 1, "storeId", storeId,
+            "shiftId", shiftId, "startsOn", "2026-06-11");
+        write(hq, plansPath, newPlan, 204);
+        write(hq, plansPath, newPlan, 409);
+        var plan = read(hq, planningPath).path("plans").valueStream()
+            .filter(row -> templateId.equals(row.path("templateId").asText())).findFirst().orElseThrow();
+        String planPath = plansPath + "/" + plan.path("id").asText();
+        var firstCheck = onlyInspection(staff, "2026-06-11");
+        String firstCheckPath = "/api/inspections/" + firstCheck.path("id").asText();
+        assertThat(firstCheck.path("title").asText()).isEqualTo("门店闭店检查");
+        assertThat(OffsetDateTime.parse(firstCheck.path("dueAt").asText()).toInstant())
+            .isEqualTo(Instant.parse("2026-06-11T07:00:00Z"));
+        assertThat(texts(firstCheck.path("allowedActions"))).containsExactly("SUBMIT");
+        mvc.perform(get(firstCheckPath).session(manager.session())).andExpect(status().isNotFound());
+        var firstDetail = read(staff, firstCheckPath);
+        assertThat(firstDetail.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
+        write(staff, firstCheckPath + "/submit", Map.of("items", List.of(Map.of(
+            "itemId", firstDetail.path("items").get(0).path("id").asText(), "result", "PASS"))), 200);
+
+        var secondItem = Map.of("title", "清洁并拍照确认操作台", "area", "备餐区", "createsIssue", true,
+            "requiresPhotoOnFailure", true);
+        var revision = Map.of("title", "门店闭店检查新版", "items", List.of(secondItem), "expectedVersion", 1);
+        update(hq, templatesPath + "/" + templateId, revision, 204);
+        update(hq, templatesPath + "/" + templateId, revision, 409);
+        assertThat(read(hq, planningPath).path("templates").get(0).path("version").asInt()).isEqualTo(2);
+
+        clock.at.set(Instant.parse("2026-06-11T23:30:00Z"));
+        generation.generate();
+        var pinned = onlyInspection(staff, "2026-06-12");
+        assertThat(pinned.path("title").asText()).isEqualTo("门店闭店检查");
+        update(otherHq, planPath + "/version", Map.of("templateVersion", 2), 404);
+        update(hq, planPath + "/version", Map.of("templateVersion", 2), 204);
+        var selected = read(hq, planningPath).path("plans").valueStream()
+            .filter(row -> plan.path("id").asText().equals(row.path("id").asText())).findFirst().orElseThrow();
+        assertThat(selected.path("revisionStartsOn").asText()).isEqualTo("2026-06-13");
+
+        clock.at.set(Instant.parse("2026-06-12T23:30:00Z"));
+        generation.generate();
+        generation.generate();
+        var nextCheck = onlyInspection(staff, "2026-06-13");
+        assertThat(nextCheck.path("title").asText()).isEqualTo("门店闭店检查新版");
+        var now = read(staff, "/api/inspections/" + nextCheck.path("id").asText()).path("items").get(0);
+        assertThat(now.path("title").asText()).isEqualTo("清洁并拍照确认操作台");
+        assertThat(now.path("area").asText()).isEqualTo("备餐区");
+        assertThat(now.path("requiresPhotoOnFailure").asBoolean()).isTrue();
+        var history = read(staff, firstCheckPath);
+        assertThat(history.path("title").asText()).isEqualTo("门店闭店检查");
+        assertThat(history.path("status").asText()).isEqualTo("SUBMITTED");
+        assertThat(history.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
+        assertThat(history.path("items").get(0).path("requiresPhotoOnFailure").asBoolean()).isFalse();
+
+        update(hq, templatesPath + "/" + templateId, Map.of("title", "计划停发前的新版本", "items", List.of(firstItem),
+            "expectedVersion", 2), 204);
+        update(hq, planPath + "/version", Map.of("templateVersion", 3), 204);
+        write(otherHq, planPath + "/stop", Map.of(), 404);
+        write(hq, planPath + "/stop", Map.of(), 204);
+        var stopped = read(hq, planningPath).path("plans").valueStream()
+            .filter(row -> row.path("id").asText().equals(plan.path("id").asText())).findFirst().orElseThrow();
+        assertThat(stopped.path("endsBefore").asText()).isEqualTo("2026-06-14");
+        assertThat(stopped.path("version").asInt()).isEqualTo(2);
+        clock.at.set(Instant.parse("2026-06-13T23:30:00Z"));
+        generation.generate();
+        assertThat(read(staff, "/api/workspace?businessDate=2026-06-14").path("inspections").size()).isZero();
+        onlyInspection(staff, "2026-06-13");
+    }
+
+    private JsonNode onlyInspection(Client staff, String date) throws Exception {
+        var inspections = read(staff, "/api/workspace?businessDate=" + date).path("inspections");
+        assertThat(inspections.size()).isEqualTo(1);
+        return inspections.get(0);
     }
 
     private void seedOtherStaff() {
@@ -224,11 +425,15 @@ class ClosingWorkflowTest {
     }
 
     private Client login(String username) throws Exception {
+        return login(username, PASSWORD);
+    }
+
+    private Client login(String username, String password) throws Exception {
         var csrf = mvc.perform(get("/api/csrf")).andExpect(status().isOk()).andReturn();
         var anonymous = (MockHttpSession) csrf.getRequest().getSession(false);
         var token = body(csrf);
         var loggedIn = mvc.perform(post("/api/session").session(anonymous).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-            .param("username", username).param("password", PASSWORD)
+            .param("username", username).param("password", password)
             .header(token.path("headerName").asText(), token.path("token").asText()))
             .andExpect(status().isNoContent()).andReturn();
         var session = (MockHttpSession) loggedIn.getRequest().getSession(false);
@@ -243,6 +448,12 @@ class ClosingWorkflowTest {
     private JsonNode write(Client client, String path, Map<String, ?> payload, int expected) throws Exception {
         return body(mvc.perform(client.post(path).content(json.writeValueAsBytes(payload)))
             .andExpect(status().is(expected)).andReturn());
+    }
+
+    private void update(Client client, String path, Map<String, ?> payload, int expected) throws Exception {
+        mvc.perform(put(path).session(client.session()).header(client.header(), client.token())
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(payload)))
+            .andExpect(status().is(expected));
     }
 
     private int accept(Client client, String path, CountDownLatch start) throws Exception {

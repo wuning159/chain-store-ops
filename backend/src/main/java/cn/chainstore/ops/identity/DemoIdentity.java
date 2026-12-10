@@ -39,20 +39,27 @@ public class DemoIdentity implements ApplicationRunner {
         }
 
         mapper.seedOrganization(ORGANIZATION_ID, "演示总部");
+        mapper.lockOrganizationForWrite(ORGANIZATION_ID);
         mapper.seedStore(new Store(STORE_ID, ORGANIZATION_ID, "北街店", "Asia/Shanghai", LocalTime.of(6, 0)));
         mapper.seedShift(new Shift(NIGHT_SHIFT_ID, STORE_ID, "夜班", LocalTime.of(17, 0), LocalTime.of(0, 30)));
         mapper.seedShift(new Shift(MORNING_SHIFT_ID, STORE_ID, "早班", LocalTime.of(7, 0), LocalTime.of(15, 0)));
 
-        seedAccount("hq", "总部运营", Role.HQ, null, password);
-        seedAccount("manager", "北街店店长", Role.MANAGER, STORE_ID, password);
-        seedAccount("night", "夜班店员", Role.STAFF, STORE_ID, password);
-        seedAccount("morning", "早班店员", Role.STAFF, STORE_ID, password);
-        mapper.seedStaffShift("night", STORE_ID, NIGHT_SHIFT_ID);
-        mapper.seedStaffShift("morning", STORE_ID, MORNING_SHIFT_ID);
+        seedAccount("hq", "总部运营", Role.HQ, null, null, password);
+        seedAccount("manager", "北街店店长", Role.MANAGER, STORE_ID, null, password);
+        seedAccount("night", "夜班店员", Role.STAFF, STORE_ID, NIGHT_SHIFT_ID, password);
+        seedAccount("morning", "早班店员", Role.STAFF, STORE_ID, MORNING_SHIFT_ID, password);
     }
 
-    private void seedAccount(String username, String displayName, Role role, String storeId, String password) {
-        mapper.seedAccount(new Account(username, ORGANIZATION_ID, storeId, username, displayName, role),
+    private void seedAccount(String username, String displayName, Role role, String storeId, String shiftId, String password) {
+        // 首次启动时分配演示班次，后续重启保留管理员调整后的账号配置。
+        if (mapper.findAccount(username) != null) {
+            return;
+        }
+        mapper.seedAccount(new Account(username, ORGANIZATION_ID, storeId, username, displayName, role,
+                true, role == Role.HQ, false, 0),
                 passwordEncoder.encode(password));
+        if (shiftId != null) {
+            mapper.seedStaffShift(username, storeId, shiftId);
+        }
     }
 }

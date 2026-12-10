@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { api, ApiError, messageFor, type IssueDetail } from '../api'
+import { api, ApiError, messageFor, type IssueDetail, type ReassignmentTarget } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
 import { formatDateTime, issueStatus } from '../presentation'
@@ -26,6 +26,9 @@ const returnReason = ref('')
 const reviewAttemptId = ref('')
 const handoverDialog = ref<HTMLDialogElement>()
 const returnDialog = ref<HTMLDialogElement>()
+const reassignDialog = ref<HTMLDialogElement>()
+const reassignTarget = ref<ReassignmentTarget>()
+const reassignNote = ref('')
 const actionErrorPanel = ref<HTMLElement>()
 const busy = computed(() => loading.value || saving.value || uploading.value)
 const attempts = computed(() => [...(issue.value?.attempts ?? [])].sort((a, b) => b.sequence - a.sequence))
@@ -35,6 +38,7 @@ const canHandover = computed(() => issue.value?.allowedActions.includes('HANDOVE
 const canAccept = computed(() => issue.value?.allowedActions.includes('ACCEPT') && !!issue.value.handover)
 const canFix = computed(() => issue.value?.allowedActions.includes('SUBMIT_FIX'))
 const canReview = computed(() => issue.value?.allowedActions.includes('REVIEW') && !!latest.value && !latest.value.review)
+const canReassign = computed(() => issue.value?.allowedActions.includes('REASSIGN') && !!issue.value.reassignmentTargets?.length)
 
 const eventNames = {
   CREATED: '发现异常',
@@ -44,6 +48,7 @@ const eventNames = {
   FIX_RESUBMITTED: '补改重提',
   RETURNED: '退回补改',
   CLOSED: '通过并关单',
+  REASSIGNED: '店长转派',
 }
 
 async function load() {
@@ -165,6 +170,24 @@ function approveFix() {
   void save(() => api.review(issueId, attemptId, { decision: 'APPROVE', reason: approveNote.value.trim() || null }))
 }
 
+function openReassignment() {
+  dialogError.value = ''
+  dialogStale.value = false
+  reassignTarget.value = undefined
+  reassignNote.value = ''
+  reassignDialog.value?.showModal()
+}
+
+function submitReassignment() {
+  const target = reassignTarget.value
+  const note = reassignNote.value.trim()
+  if (!target || !note) {
+    dialogError.value = '请选择接手店员并填写转派原因。'
+    return
+  }
+  void save(() => api.reassign(issueId, { accountId: target.accountId, shiftId: target.shiftId, note }), reassignDialog.value)
+}
+
 function preventCancelWhileSaving(event: Event) {
   if (saving.value) event.preventDefault()
 }
@@ -225,7 +248,8 @@ onMounted(load)
           </div>
           <p><strong>已处理　</strong>{{ issue.handover.done }}</p>
           <p><strong>下一步　</strong>{{ issue.handover.next }}</p>
-          <p v-if="issue.handover.acceptedBy">
+          <p v-if="issue.handover.cancelledAt">原交接已因转派结束 · {{ formatDateTime(issue.handover.cancelledAt) }}</p>
+          <p v-else-if="issue.handover.acceptedBy">
             {{ issue.handover.acceptedBy.displayName }} 已接手 · {{ formatDateTime(issue.handover.acceptedAt) }}
           </p>
           <p v-else-if="issue.status === 'AWAITING_ACCEPTANCE'">目标班次确认接手后转移责任。</p>
@@ -327,7 +351,7 @@ onMounted(load)
         <p v-else class="empty">暂无流转记录</p>
       </section>
 
-      <footer v-if="canHandover || canAccept || canFix || canReview || actionError" class="surface issue-actions">
+      <footer v-if="canHandover || canAccept || canFix || canReview || canReassign || actionError" class="surface issue-actions">
         <div v-if="actionError" ref="actionErrorPanel" class="notice error action-error" role="alert" tabindex="-1">
           {{ actionError }}
           <button class="btn" type="button" :disabled="busy" @click="load">重新读取状态</button>
@@ -338,6 +362,7 @@ onMounted(load)
           {{ issue.reworkRequired ? '提交补改，待店长复核' : '提交整改，待店长复核' }}
         </button>
         <button v-if="canAccept" class="btn primary" type="button" :disabled="busy" @click="acceptHandover">确认接手</button>
+        <button v-if="canReassign" class="btn" type="button" :disabled="busy" @click="openReassignment">转派异常</button>
         <button v-if="canReview" class="btn return-button" type="button" :disabled="busy" @click="openReturn">退回补改</button>
         <button v-if="canReview" class="btn primary approve-button" type="button" :disabled="busy" @click="approveFix">通过并关单</button>
       </footer>
@@ -363,6 +388,27 @@ onMounted(load)
             <button v-else class="btn primary" type="submit" :disabled="saving || !issue.handoverTargets.length">
               {{ saving ? '提交中…' : '确认交接' }}
             </button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog v-if="canReassign" ref="reassignDialog" class="issue-dialog" aria-labelledby="reassign-dialog-title" @cancel="preventCancelWhileSaving">
+        <form class="issue-form" @submit.prevent="submitReassignment">
+          <h2 id="reassign-dialog-title">转派异常</h2>
+          <label for="reassign-target">接手店员与班次</label>
+          <select id="reassign-target" v-model="reassignTarget" required :disabled="saving">
+            <option disabled :value="undefined">请选择</option>
+            <option v-for="target in issue.reassignmentTargets" :key="target.accountId + '/' + target.shiftId" :value="target">
+              {{ target.displayName }} · {{ target.shiftName }}
+            </option>
+          </select>
+          <label for="reassign-note">转派原因</label>
+          <textarea id="reassign-note" v-model="reassignNote" required maxlength="2000" rows="3" :disabled="saving" />
+          <p v-if="dialogError" class="notice error" role="alert">{{ dialogError }}</p>
+          <div class="dialog-actions">
+            <button class="btn" type="button" :disabled="saving" @click="reassignDialog?.close()">取消</button>
+            <button v-if="dialogStale" class="btn primary" type="button" @click="reassignDialog?.close(); load()">重新读取状态</button>
+            <button v-else class="btn primary" type="submit" :disabled="saving">{{ saving ? '提交中…' : '确认转派' }}</button>
           </div>
         </form>
       </dialog>

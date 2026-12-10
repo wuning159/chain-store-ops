@@ -229,7 +229,7 @@ function changeDate(event: Event) {
                 <span>原营业日 {{ issue.businessDate }}</span>
               </div>
               <RouterLink :to="`/issues/${encodeURIComponent(issue.id)}`" class="btn mobile-action" :class="{ primary: issueAction(issue) }">
-                {{ issueAction(issue) || (issue.status === 'CLOSED' ? '回看完整记录' : '查看异常详情') }}
+                {{ issueAction(issue) || (issue.allowedActions.includes('REASSIGN') ? '查看并转派' : issue.status === 'CLOSED' ? '回看完整记录' : '查看异常详情') }}
               </RouterLink>
             </article>
           </template>

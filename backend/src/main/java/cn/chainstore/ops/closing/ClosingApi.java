@@ -12,16 +12,17 @@ import java.util.List;
 final class ClosingApi {
     private static final int MAX_NOTE_LENGTH = 2000;
 
-    enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW }
+    enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN }
     enum InspectionStatus { PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum Result { PASS, FAIL }
     enum Decision { APPROVE, RETURN }
-    enum EventType { CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED }
+    enum EventType { CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED, REASSIGNED }
 
     record StoreChoice(String id, String name) {}
     record Actor(String id, String displayName) {}
     record ShiftChoice(String id, String name) {}
+    record ReassignmentTarget(String accountId, String displayName, String shiftId, String shiftName) {}
 
     record Workspace(LocalDate businessDate, List<StoreChoice> stores, List<InspectionSummary> inspections,
                      List<IssueSummary> issues) {}
@@ -54,19 +55,20 @@ final class ClosingApi {
     record IssueDetail(String id, String code, String title, String storeId, String storeName, LocalDate businessDate,
                        IssueStatus status, Actor assignee, boolean reworkRequired, List<Action> allowedActions,
                        InspectionLink inspection, Found found, Handover handover, List<ShiftChoice> handoverTargets,
-                       List<Attempt> attempts, List<Event> timeline) {
+                       List<Attempt> attempts, List<Event> timeline, List<ReassignmentTarget> reassignmentTargets) {
         IssueDetail(IssueSummary summary, InspectionLink inspection, Found found, Handover handover,
-                    List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline) {
+                    List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline,
+                    List<ReassignmentTarget> reassignmentTargets) {
             this(summary.id(), summary.code(), summary.title(), summary.storeId(), summary.storeName(),
                 summary.businessDate(), summary.status(), summary.assignee(), summary.reworkRequired(),
-                summary.allowedActions(), inspection, found, handover, targets, attempts, timeline);
+                summary.allowedActions(), inspection, found, handover, targets, attempts, timeline, reassignmentTargets);
         }
     }
 
     record InspectionLink(String id, String itemId, String itemTitle) {}
     record Found(String note, String attachmentId, Actor by, OffsetDateTime at) {}
     record Handover(String id, String targetShiftId, String targetShiftName, String done, String next, Actor requestedBy,
-                    OffsetDateTime requestedAt, Actor acceptedBy, OffsetDateTime acceptedAt) {}
+                    OffsetDateTime requestedAt, Actor acceptedBy, OffsetDateTime acceptedAt, OffsetDateTime cancelledAt) {}
     record Attempt(String id, int sequence, String note, String attachmentId, Actor submittedBy,
                    OffsetDateTime submittedAt, Review review) {}
     record Review(Decision decision, String reason, Actor reviewedBy, OffsetDateTime reviewedAt) {}
@@ -79,4 +81,7 @@ final class ClosingApi {
                       @NotBlank(message = "请上传本轮整改照片") String attachmentId) {}
     record ReviewRequest(@NotNull(message = "请选择复核结果") Decision decision,
                          @Size(max = MAX_NOTE_LENGTH) String reason) {}
+    record ReassignmentRequest(@NotBlank(message = "请选择接手店员") String accountId,
+                               @NotBlank(message = "请选择接手店员的班次") String shiftId,
+                               @NotBlank(message = "请填写转派原因") @Size(max = MAX_NOTE_LENGTH) String note) {}
 }

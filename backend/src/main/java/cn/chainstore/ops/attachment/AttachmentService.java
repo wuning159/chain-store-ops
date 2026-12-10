@@ -43,7 +43,9 @@ public class AttachmentService {
         this.storage = storage;
     }
 
-    Attachment upload(Account actor, String storeId, MultipartFile file) {
+    @Transactional
+    public Attachment upload(Account actor, String storeId, MultipartFile file) {
+        identities.requireCurrentBusinessActor(actor);
         identities.requireStore(actor, storeId);
         if (actor.role() != Role.STAFF) {
             throw ApiException.forbidden("只有店员可以上传闭店照片");

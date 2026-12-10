@@ -1,10 +1,19 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.chainstore.ops.closing.ClosingMapper">
-    <select id="plans" resultType="cn.chainstore.ops.closing.ClosingMapper$Plan">
-        SELECT p.id, p.store_id, p.shift_id, COALESCE(max(i.business_date) + 1, p.starts_on) AS next_date
-        FROM closing_plans p LEFT JOIN inspections i ON i.plan_id = p.id
-        GROUP BY p.id
+    <select id="planTargets" resultType="cn.chainstore.ops.closing.ClosingMapper$PlanTarget">
+        SELECT p.id, s.organization_id FROM closing_plans p JOIN stores s ON s.id = p.store_id
+        WHERE p.ends_before IS NULL OR GREATEST(p.starts_on, (
+            SELECT max(i.business_date) + 1 FROM inspections i WHERE i.plan_id = p.id
+        )) &lt; p.ends_before
+    </select>
+    <select id="planOrganization" resultType="string">
+        SELECT s.organization_id FROM closing_plans p JOIN stores s ON s.id = p.store_id WHERE p.id = #{id}
+    </select>
+    <select id="plan" resultType="cn.chainstore.ops.closing.ClosingMapper$Plan">
+        SELECT p.store_id, p.shift_id, p.ends_before,
+               GREATEST(p.starts_on, (SELECT max(i.business_date) + 1 FROM inspections i WHERE i.plan_id = p.id)) AS next_date
+        FROM closing_plans p WHERE p.id = #{id}
     </select>
     <insert id="insertDemoPlan">
         INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on)
@@ -21,11 +30,21 @@
     <insert id="generateInspection">
         WITH generated AS (
             INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name, template_version, due_at)
-            SELECT #{id}, p.id, p.store_id, p.shift_id, #{businessDate}, p.title, s.name, p.template_version, #{dueAt}
+            SELECT #{id}, p.id, p.store_id, p.shift_id, #{businessDate},
+                   COALESCE(r.title, p.title), s.name, COALESCE(r.template_version, p.template_version), #{dueAt}
             FROM closing_plans p JOIN store_shifts s ON s.id = p.shift_id
-            WHERE p.id = #{planId} AND EXISTS (
-                SELECT 1 FROM closing_plan_items t WHERE t.plan_id = p.id AND t.template_version = p.template_version
-            )
+            LEFT JOIN LATERAL (
+                SELECT title, template_version FROM closing_plan_revisions
+                WHERE plan_id = p.id AND effective_on &lt;= #{businessDate}
+                ORDER BY effective_on DESC LIMIT 1
+            ) r ON TRUE
+            WHERE p.id = #{planId} AND #{businessDate} &gt;= p.starts_on
+              AND (p.ends_before IS NULL OR #{businessDate} &lt; p.ends_before)
+              AND (p.template_id IS NULL OR r.template_version IS NOT NULL)
+              AND EXISTS (
+                  SELECT 1 FROM closing_plan_items t
+                  WHERE t.plan_id = p.id AND t.template_version = COALESCE(r.template_version, p.template_version)
+              )
             ON CONFLICT (plan_id, business_date) DO NOTHING
             RETURNING id, plan_id, store_id, template_version
         )
@@ -78,7 +97,7 @@
         JOIN stores s ON s.id = u.store_id
         JOIN accounts a ON a.id = u.assignee_id
         JOIN accounts f ON f.id = i.submitted_by
-        LEFT JOIN issue_handovers h ON h.issue_id = u.id AND h.accepted_at IS NULL
+        LEFT JOIN issue_handovers h ON h.issue_id = u.id AND h.accepted_at IS NULL AND h.cancelled_at IS NULL
         LEFT JOIN LATERAL (
             SELECT id, sequence, decision FROM issue_attempts WHERE issue_id = u.id ORDER BY sequence DESC LIMIT 1
         ) latest ON true
@@ -106,11 +125,19 @@
         UPDATE issues SET status = #{status}, assignee_id = #{assigneeId}, assignee_shift_id = #{assigneeShiftId}
         WHERE id = #{id} AND status = #{expected}
     </update>
+    <select id="reassignmentTargets" resultType="cn.chainstore.ops.closing.ClosingApi$ReassignmentTarget">
+        SELECT a.id AS account_id, a.display_name, s.id AS shift_id, s.name AS shift_name
+        FROM staff_shifts m
+        JOIN accounts a ON a.id = m.account_id AND a.store_id = m.store_id
+        JOIN store_shifts s ON s.id = m.shift_id AND s.store_id = m.store_id
+        WHERE m.store_id = #{storeId} AND a.role = 'STAFF' AND a.enabled AND NOT a.must_change_password
+        ORDER BY a.display_name, a.id, s.starts_at, s.id
+    </select>
 
     <select id="latestHandover" resultType="cn.chainstore.ops.closing.ClosingMapper$HandoverRow">
         SELECT h.id, h.target_shift_id, s.name AS target_shift_name, h.done, h.next, h.requested_by AS requested_by_id,
                r.display_name AS requested_by_name, h.requested_at, h.accepted_by AS accepted_by_id,
-               a.display_name AS accepted_by_name, h.accepted_at
+               a.display_name AS accepted_by_name, h.accepted_at, h.cancelled_at
         FROM issue_handovers h JOIN store_shifts s ON s.id = h.target_shift_id
         JOIN accounts r ON r.id = h.requested_by LEFT JOIN accounts a ON a.id = h.accepted_by
         WHERE h.issue_id = #{issueId} ORDER BY h.sequence DESC LIMIT 1
@@ -121,7 +148,11 @@
     </insert>
     <update id="acceptHandover">
         UPDATE issue_handovers SET accepted_by = #{accountId}, accepted_at = #{at}
-        WHERE issue_id = #{issueId} AND id = #{id} AND accepted_at IS NULL
+        WHERE issue_id = #{issueId} AND id = #{id} AND accepted_at IS NULL AND cancelled_at IS NULL
+    </update>
+    <update id="cancelPendingHandover">
+        UPDATE issue_handovers SET cancelled_at = #{at}
+        WHERE issue_id = #{issueId} AND accepted_at IS NULL AND cancelled_at IS NULL
     </update>
 
     <select id="attempts" resultType="cn.chainstore.ops.closing.ClosingMapper$AttemptRow">

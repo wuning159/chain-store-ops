@@ -8,6 +8,7 @@ const account = ref<Account | null>(null)
 const starting = ref(true)
 const bootError = ref('')
 const authError = ref('')
+const authNotice = ref('')
 const authBusy = ref(false)
 const username = ref('')
 const password = ref('')
@@ -18,6 +19,10 @@ const workspaceError = ref('')
 let workspaceRequest: AbortController | undefined
 
 const roleNames = { HQ: '总部', MANAGER: '店长', STAFF: '店员' }
+const editingPassword = ref(false)
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmedPassword = ref('')
 
 function endSession() {
   workspaceRequest?.abort()
@@ -26,6 +31,14 @@ function endSession() {
   workspace.value = null
   businessDate.value = ''
   account.value = null
+  resetPasswordForm()
+}
+
+function resetPasswordForm() {
+  editingPassword.value = false
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmedPassword.value = ''
 }
 
 function sessionExpired() {
@@ -36,7 +49,7 @@ function sessionExpired() {
 }
 
 async function refreshWorkspace() {
-  if (!account.value) return
+  if (!account.value || account.value.mustChangePassword) return
   workspaceRequest?.abort()
   const request = new AbortController()
   workspaceRequest = request
@@ -76,11 +89,47 @@ async function login() {
   if (authBusy.value) return
   authBusy.value = true
   authError.value = ''
+  authNotice.value = ''
   try {
     await api.login(username.value.trim(), password.value)
     password.value = ''
     await initialize()
     if (!account.value && !bootError.value) authError.value = '登录未能建立会话，请检查浏览器 Cookie 设置后重试。'
+  } catch (error) {
+    authError.value = messageFor(error)
+  } finally {
+    authBusy.value = false
+  }
+}
+
+function openPasswordForm() {
+  authError.value = ''
+  editingPassword.value = true
+}
+
+function cancelPasswordChange() {
+  authError.value = ''
+  resetPasswordForm()
+}
+
+async function changePassword() {
+  if (authBusy.value) return
+  authError.value = ''
+  if (newPassword.value !== confirmedPassword.value) {
+    authError.value = '两次输入的新密码不一致。'
+    return
+  }
+  if (new TextEncoder().encode(newPassword.value).length > 72) {
+    authError.value = '新密码不能超过 72 个字节。'
+    return
+  }
+  authBusy.value = true
+  try {
+    await api.changePassword({ currentPassword: currentPassword.value, newPassword: newPassword.value })
+    endSession()
+    authNotice.value = '密码已修改，请使用新密码登录。'
+    await router.replace('/')
+    await api.csrf()
   } catch (error) {
     authError.value = messageFor(error)
   } finally {
@@ -129,6 +178,9 @@ onUnmounted(() => {
       </div>
       <div v-if="account" class="account-bar">
         <span class="account-detail"><span>{{ roleNames[account.role] }}</span> {{ account.displayName }}</span>
+        <RouterLink v-if="account.role === 'HQ' && !account.mustChangePassword" class="btn bar-button" to="/planning">检查计划</RouterLink>
+        <RouterLink v-if="account.canManage && !account.mustChangePassword" class="btn bar-button" to="/admin">门店与账号</RouterLink>
+        <button v-if="!account.mustChangePassword && !editingPassword" class="btn bar-button" type="button" :disabled="authBusy" @click="openPasswordForm">修改密码</button>
         <button class="btn bar-button" type="button" :disabled="authBusy" @click="logout">退出登录</button>
       </div>
     </div>
@@ -153,8 +205,27 @@ onUnmounted(() => {
         <input id="username" v-model="username" name="username" autocomplete="username" required :disabled="authBusy">
         <label for="password">密码</label>
         <input id="password" v-model="password" name="password" type="password" autocomplete="current-password" required :disabled="authBusy">
+        <p v-if="authNotice" class="notice" role="status">{{ authNotice }}</p>
         <p v-if="authError" class="notice error" role="alert">{{ authError }}</p>
         <button class="btn primary" type="submit" :disabled="authBusy">{{ authBusy ? '正在登录…' : '登录' }}</button>
+      </form>
+    </section>
+  </main>
+
+  <main v-else-if="account.mustChangePassword || editingPassword" class="auth-main">
+    <section class="surface auth-card" aria-labelledby="change-password-title">
+      <h1 id="change-password-title">修改密码</h1>
+      <p class="auth-description">{{ account.mustChangePassword ? '请先修改临时密码，再进入工作台。' : '修改后，请使用新密码重新登录。' }}</p>
+      <form class="login-form" @submit.prevent="changePassword">
+        <label for="current-password">当前密码</label>
+        <input id="current-password" v-model="currentPassword" type="password" autocomplete="current-password" required :disabled="authBusy">
+        <label for="new-password">新密码</label>
+        <input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" required minlength="10" :disabled="authBusy">
+        <label for="confirm-new-password">确认新密码</label>
+        <input id="confirm-new-password" v-model="confirmedPassword" type="password" autocomplete="new-password" required minlength="10" :disabled="authBusy">
+        <p v-if="authError" class="notice error" role="alert">{{ authError }}</p>
+        <button class="btn primary" type="submit" :disabled="authBusy">保存新密码</button>
+        <button v-if="!account.mustChangePassword" class="btn" type="button" :disabled="authBusy" @click="cancelPasswordChange">取消</button>
       </form>
     </section>
   </main>
@@ -173,7 +244,19 @@ onUnmounted(() => {
         @date-change="changeDate"
         @refresh="refreshWorkspace"
       />
+      <template v-else-if="route.name === 'admin'">
+        <component :is="Component" v-if="account.canManage" @changed="refreshWorkspace" />
+        <div v-else class="notice error" role="alert">此账号没有管理门店与账号的权限。</div>
+      </template>
+      <template v-else-if="route.name === 'planning'">
+        <component :is="Component" v-if="account.role === 'HQ'" @changed="refreshWorkspace" />
+        <div v-else class="notice error" role="alert">总部账号可以配置检查模板和计划。</div>
+      </template>
       <component :is="Component" v-else :key="route.path" @changed="refreshWorkspace" />
     </RouterView>
   </main>
 </template>
+
+<style scoped>
+.account-bar { flex-wrap: wrap; justify-content: flex-end; }
+</style>

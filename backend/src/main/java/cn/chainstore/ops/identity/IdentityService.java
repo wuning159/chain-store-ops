@@ -19,6 +19,27 @@ public class IdentityService {
         this.mapper = mapper;
     }
 
+    /** 在业务写事务中获取共享锁，并复核登录后的账号、权限和门店状态。 */
+    public void requireCurrentBusinessActor(Account actor) {
+        mapper.lockOrganizationForBusiness(actor.organizationId());
+        requireCurrentAccount(actor);
+    }
+
+    /** 修改账号或派单规则时，和同组织正在执行的业务写入互斥。 */
+    public void requireOrganizationWrite(Account actor) {
+        mapper.lockOrganizationForWrite(actor.organizationId());
+        requireCurrentAccount(actor);
+    }
+
+    private void requireCurrentAccount(Account actor) {
+        if (!actor.enabled() || !actor.equals(mapper.findAccount(actor.id()))) {
+            throw ApiException.unauthorized("账号已变更，请重新登录");
+        }
+        if (actor.mustChangePassword()) {
+            throw ApiException.forbidden("请先修改初始密码");
+        }
+    }
+
     public Store requireStore(Account account, String storeId) {
         Store store = store(storeId);
         if (!account.organizationId().equals(store.organizationId())
@@ -35,6 +56,11 @@ public class IdentityService {
             throw ApiException.notFound("门店不存在");
         }
         return store;
+    }
+
+    /** 后台派单事务与总部配置修改共用同一组织锁。 */
+    public void lockOrganizationForBusiness(String organizationId) {
+        mapper.lockOrganizationForBusiness(organizationId);
     }
 
     public List<Store> visibleStores(Account account) {

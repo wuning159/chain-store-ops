@@ -10,7 +10,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ClosingMapper {
-    record Plan(String id, String storeId, String shiftId, LocalDate nextDate) {}
+    record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore) {}
+    record PlanTarget(String id, String organizationId) {}
     record Check(String id, String storeId, String storeName, String shiftId, String shiftName, String title,
                  LocalDate businessDate, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
     record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
@@ -20,13 +21,15 @@ interface ClosingMapper {
                  int latestSequence, Decision latestDecision) {}
     record HandoverRow(String id, String targetShiftId, String targetShiftName, String done, String next,
                        String requestedById, String requestedByName, OffsetDateTime requestedAt, String acceptedById,
-                       String acceptedByName, OffsetDateTime acceptedAt) {}
+                       String acceptedByName, OffsetDateTime acceptedAt, OffsetDateTime cancelledAt) {}
     record AttemptRow(String id, int sequence, String note, String attachmentId, String submittedById,
                       String submittedByName, OffsetDateTime submittedAt, Decision decision, String reason,
                       String reviewedById, String reviewedByName, OffsetDateTime reviewedAt) {}
     record EventRow(EventType type, String actorId, String actorName, OffsetDateTime occurredAt, String note) {}
 
-    List<Plan> plans();
+    List<PlanTarget> planTargets();
+    String planOrganization(@Param("id") String id);
+    Plan plan(@Param("id") String id);
     int insertDemoPlan(@Param("id") String id, @Param("storeId") String storeId,
                        @Param("shiftId") String shiftId, @Param("startsOn") LocalDate startsOn);
     int insertDemoItems(@Param("planId") String planId);
@@ -49,12 +52,14 @@ interface ClosingMapper {
     int moveIssue(@Param("id") String id, @Param("expected") IssueStatus expected,
                   @Param("status") IssueStatus status, @Param("assigneeId") String assigneeId,
                   @Param("assigneeShiftId") String assigneeShiftId);
+    List<ReassignmentTarget> reassignmentTargets(@Param("storeId") String storeId);
 
     HandoverRow latestHandover(@Param("issueId") String issueId);
     int requestHandover(@Param("id") String id, @Param("issue") Issue issue, @Param("request") HandoverRequest request,
                         @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
     int acceptHandover(@Param("issueId") String issueId, @Param("id") String id,
                        @Param("accountId") String accountId, @Param("at") OffsetDateTime at);
+    int cancelPendingHandover(@Param("issueId") String issueId, @Param("at") OffsetDateTime at);
 
     List<AttemptRow> attempts(@Param("issueId") String issueId);
     int submitAttempt(@Param("id") String id, @Param("issue") Issue issue, @Param("sequence") int sequence,

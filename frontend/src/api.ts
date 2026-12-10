@@ -2,14 +2,52 @@ export type Role = 'HQ' | 'MANAGER' | 'STAFF'
 export type InspectionStatus = 'PENDING' | 'OVERDUE' | 'SUBMITTED'
 export type InspectionResult = 'PASS' | 'FAIL'
 export type IssueStatus = 'IN_PROGRESS' | 'AWAITING_ACCEPTANCE' | 'AWAITING_REVIEW' | 'CLOSED'
-export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW'
+export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW' | 'REASSIGN'
 export type Decision = 'APPROVE' | 'RETURN'
-export type EventType = 'CREATED' | 'HANDOVER_REQUESTED' | 'HANDOVER_ACCEPTED' | 'FIX_SUBMITTED' | 'FIX_RESUBMITTED' | 'RETURNED' | 'CLOSED'
+export type EventType = 'CREATED' | 'HANDOVER_REQUESTED' | 'HANDOVER_ACCEPTED' | 'FIX_SUBMITTED' | 'FIX_RESUBMITTED' | 'RETURNED' | 'CLOSED' | 'REASSIGNED'
 
 export interface Actor { id: string; displayName: string }
-export interface Account extends Actor { username: string; role: Role }
+export interface Account extends Actor {
+  username: string
+  role: Role
+  canManage?: boolean
+  mustChangePassword?: boolean
+}
 export interface Store { id: string; name: string }
 export interface Attachment { id: string; fileName: string; contentType: string; size: number }
+
+export interface StoreFields { name: string; zoneId: string; businessDayStart: string }
+export interface ShiftFields { name: string; startsAt: string; endsAt: string }
+export interface AdminStore extends StoreFields { id: string }
+export interface AdminShift extends ShiftFields { id: string; storeId: string }
+export interface MemberFields {
+  displayName: string
+  role: Role
+  storeId: string | null
+  shiftIds: string[]
+  canManage: boolean
+}
+export interface AdminUser extends MemberFields { id: string; username: string; enabled: boolean }
+export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; users: AdminUser[] }
+
+export interface ChecklistItem { title: string; area: string; createsIssue: boolean; requiresPhotoOnFailure: boolean }
+export interface ChecklistFields { title: string; items: ChecklistItem[] }
+export interface ChecklistTemplate extends ChecklistFields { id: string; version: number }
+export interface PlanFields { templateId: string; templateVersion: number; storeId: string; shiftId: string; startsOn: string }
+export interface ChecklistPlan extends Omit<PlanFields, 'templateId' | 'templateVersion'> {
+  id: string
+  templateId: string | null
+  title: string
+  version: number
+  revisionStartsOn: string
+  endsBefore: string | null
+}
+export interface PlanningWorkspace {
+  stores: (Store & { businessDate: string })[]
+  shifts: { id: string; storeId: string; name: string }[]
+  templates: ChecklistTemplate[]
+  plans: ChecklistPlan[]
+}
 
 export interface InspectionSummary {
   id: string
@@ -71,13 +109,17 @@ export interface Handover {
   requestedAt: string
   acceptedBy: Actor | null
   acceptedAt: string | null
+  cancelledAt?: string | null
 }
+
+export interface ReassignmentTarget { accountId: string; displayName: string; shiftId: string; shiftName: string }
 
 export interface IssueDetail extends IssueSummary {
   inspection: { id: string; itemId: string; itemTitle: string }
   found: { note: string; attachmentId: string | null; by: Actor; at: string }
   handover: Handover | null
   handoverTargets: { id: string; name: string }[]
+  reassignmentTargets?: ReassignmentTarget[]
   attempts: Attempt[]
   timeline: { type: EventType; by: Actor; at: string; note: string | null }[]
 }
@@ -139,7 +181,7 @@ function renewCsrf() {
   return csrfRefresh
 }
 
-async function write<T>(path: string, method: 'POST' | 'DELETE', body?: BodyInit | object): Promise<T> {
+async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: BodyInit | object): Promise<T> {
   const token = csrf ?? await renewCsrf()
   const headers = new Headers({ [token.headerName]: token.token })
   let payload: BodyInit | undefined
@@ -159,6 +201,8 @@ async function write<T>(path: string, method: 'POST' | 'DELETE', body?: BodyInit
 
 const inspectionPath = (id: string) => `/inspections/${encodeURIComponent(id)}`
 const issuePath = (id: string) => `/issues/${encodeURIComponent(id)}`
+const storePath = (id: string) => `/admin/stores/${encodeURIComponent(id)}`
+const userPath = (id: string) => `/admin/users/${encodeURIComponent(id)}`
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}/content`
 
@@ -168,6 +212,29 @@ export const api = {
   login: (username: string, password: string) =>
     write<void>('/session', 'POST', new URLSearchParams({ username, password })),
   logout: () => write<void>('/session', 'DELETE'),
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    write<void>('/session/password', 'POST', body),
+  directory: () => request<AdminDirectory>('/admin'),
+  saveStore: (id: string | undefined, body: StoreFields) =>
+    id ? write<void>(storePath(id), 'PUT', body) : write<void>('/admin/stores', 'POST', body),
+  saveShift: (storeId: string, id: string | undefined, body: ShiftFields) => {
+    const path = `${storePath(storeId)}/shifts`
+    return id ? write<void>(`${path}/${encodeURIComponent(id)}`, 'PUT', body) : write<void>(path, 'POST', body)
+  },
+  createUser: (body: MemberFields & { username: string; password: string }) =>
+    write<void>('/admin/users', 'POST', body),
+  updateUser: (id: string, body: MemberFields & { enabled: boolean }) =>
+    write<void>(userPath(id), 'PUT', body),
+  resetPassword: (id: string, password: string) =>
+    write<void>(`${userPath(id)}/password`, 'POST', { password }),
+  planning: () => request<PlanningWorkspace>('/planning'),
+  createChecklist: (body: ChecklistFields) => write<void>('/planning/templates', 'POST', body),
+  reviseChecklist: (id: string, body: ChecklistFields & { expectedVersion: number }) =>
+    write<void>(`/planning/templates/${encodeURIComponent(id)}`, 'PUT', body),
+  publishPlan: (body: PlanFields) => write<void>('/planning/plans', 'POST', body),
+  updatePlanVersion: (id: string, templateVersion: number) =>
+    write<void>(`/planning/plans/${encodeURIComponent(id)}/version`, 'PUT', { templateVersion }),
+  stopPlan: (id: string) => write<void>(`/planning/plans/${encodeURIComponent(id)}/stop`, 'POST'),
   workspace: (businessDate: string, signal: AbortSignal) => request<Workspace>(
     businessDate ? `/workspace?${new URLSearchParams({ businessDate })}` : '/workspace', { signal },
   ),
@@ -189,4 +256,6 @@ export const api = {
     write<IssueDetail>(`${issuePath(id)}/attempts`, 'POST', body),
   review: (id: string, attemptId: string, body: { decision: Decision; reason: string | null }) =>
     write<IssueDetail>(`${issuePath(id)}/attempts/${encodeURIComponent(attemptId)}/review`, 'POST', body),
+  reassign: (id: string, body: { accountId: string; shiftId: string; note: string }) =>
+    write<IssueDetail>(`${issuePath(id)}/reassignments`, 'POST', body),
 }

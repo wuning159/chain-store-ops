@@ -7,6 +7,8 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'workspace', component: () => import('./views/WorkspaceView.vue') },
+    { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue') },
+    { path: '/planning', name: 'planning', component: () => import('./views/PlanningView.vue') },
     { path: '/inspections/:id', component: () => import('./views/InspectionView.vue') },
     { path: '/issues/:id', component: () => import('./views/IssueView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

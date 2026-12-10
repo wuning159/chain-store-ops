@@ -56,8 +56,13 @@ class ClosingService {
                     inspections.add(inspectionSummary(check, eligible, now));
                 }
             }
-            for (Issue issue : mapper.issues(store.id(), selected, includeOpenEarlier)) {
-                issues.add(issueSummary(actor, issue, handoverTargets(actor, issue)));
+            var storeIssues = mapper.issues(store.id(), selected, includeOpenEarlier);
+            var assignees = actor.role() == Role.MANAGER && storeIssues.stream().anyMatch(ClosingService::canReassign)
+                ? mapper.reassignmentTargets(store.id()) : List.<ReassignmentTarget>of();
+            for (Issue issue : storeIssues) {
+                boolean hasReplacement = canReassign(issue) &&
+                    assignees.stream().anyMatch(target -> !target.accountId().equals(issue.assigneeId()));
+                issues.add(issueSummary(actor, issue, handoverTargets(actor, issue), hasReplacement));
             }
         }
         return new Workspace(selected, stores.stream().map(store -> new StoreChoice(store.id(), store.name())).toList(),
@@ -71,6 +76,7 @@ class ClosingService {
 
     @Transactional
     public InspectionDetail submitInspection(Account actor, String id, InspectionSubmission request) {
+        identity.requireCurrentBusinessActor(actor);
         Check check = requireInspection(actor, id);
         if (!identity.isAssignedToShift(actor, check.storeId(), check.shiftId())) {
             throw forbidden("只有该检查班次的店员可以提交");
@@ -152,7 +158,8 @@ class ClosingService {
         }
         requireStatus(issue, IssueStatus.AWAITING_ACCEPTANCE);
         var pending = mapper.latestHandover(id);
-        if (pending == null || pending.acceptedAt() != null || !handoverId.equals(pending.id())) {
+        if (pending == null || pending.acceptedAt() != null || pending.cancelledAt() != null
+            || !handoverId.equals(pending.id())) {
             throw conflict("交接记录已变更，请刷新后再试");
         }
         if (!canAccept(actor, issue)) {
@@ -162,6 +169,31 @@ class ClosingService {
         requireUpdated(mapper.acceptHandover(id, handoverId, actor.id(), at));
         move(issue, IssueStatus.IN_PROGRESS, actor.id(), pending.targetShiftId());
         mapper.addEvent(id, EventType.HANDOVER_ACCEPTED, actor.id(), at, pending.targetShiftName() + "确认接手");
+        return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail reassign(Account actor, String id, ReassignmentRequest request) {
+        Issue issue = lockIssue(actor, id);
+        if (actor.role() != Role.MANAGER) {
+            throw forbidden("只有本店店长可以转派");
+        }
+        if (!canReassign(issue)) {
+            throw conflict("仅处理中或待接手的异常单可以转派");
+        }
+        var target = mapper.reassignmentTargets(issue.storeId()).stream()
+            .filter(candidate -> !candidate.accountId().equals(issue.assigneeId())
+                && candidate.accountId().equals(request.accountId()) && candidate.shiftId().equals(request.shiftId()))
+            .findFirst().orElseThrow(() -> badRequest("请选择本店其他已启用且有班次的店员"));
+        var at = now();
+        if (issue.status() == IssueStatus.AWAITING_ACCEPTANCE) {
+            // 保留原交接说明，已取消的交接不能再被接手。
+            requireUpdated(mapper.cancelPendingHandover(id, at));
+        }
+        move(issue, IssueStatus.IN_PROGRESS, target.accountId(), target.shiftId());
+        String note = "%s 转派给 %s（%s）。原因：%s"
+            .formatted(issue.assigneeName(), target.displayName(), target.shiftName(), request.note());
+        mapper.addEvent(id, EventType.REASSIGNED, actor.id(), at, note);
         return issueDetail(actor, requireIssue(actor, id));
     }
 
@@ -238,6 +270,7 @@ class ClosingService {
     }
 
     private Issue lockIssue(Account actor, String id) {
+        identity.requireCurrentBusinessActor(actor);
         requireIssue(actor, id);
         // 先取得原单行锁，再重新读取交接、整改和状态，防止并发操作沿用锁前快照。
         mapper.lockIssue(id);
@@ -258,6 +291,10 @@ class ClosingService {
     private boolean canAccept(Account actor, Issue issue) {
         return !isOwner(actor, issue) && issue.pendingShiftId() != null
             && identity.isAssignedToShift(actor, issue.storeId(), issue.pendingShiftId());
+    }
+
+    private static boolean canReassign(Issue issue) {
+        return issue.status() == IssueStatus.IN_PROGRESS || issue.status() == IssueStatus.AWAITING_ACCEPTANCE;
     }
 
     private List<Shift> handoverTargets(Account actor, Issue issue) {
@@ -281,7 +318,7 @@ class ClosingService {
         }
     }
 
-    private IssueSummary issueSummary(Account actor, Issue issue, List<Shift> targets) {
+    private IssueSummary issueSummary(Account actor, Issue issue, List<Shift> targets, boolean hasReplacement) {
         var actions = new ArrayList<Action>();
         switch (issue.status()) {
             case IN_PROGRESS -> {
@@ -304,6 +341,9 @@ class ClosingService {
             }
             case CLOSED -> { }
         }
+        if (hasReplacement) {
+            actions.add(Action.REASSIGN);
+        }
         return new IssueSummary(issue.id(), issue.code(), issue.title(), issue.storeId(), issue.storeName(),
             issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
             issue.latestDecision() == Decision.RETURN, actions);
@@ -311,14 +351,19 @@ class ClosingService {
 
     private IssueDetail issueDetail(Account actor, Issue issue) {
         var shifts = handoverTargets(actor, issue);
-        var summary = issueSummary(actor, issue, shifts);
+        var assignees = actor.role() == Role.MANAGER && canReassign(issue)
+            ? mapper.reassignmentTargets(issue.storeId()).stream()
+                .filter(target -> !target.accountId().equals(issue.assigneeId())).toList()
+            : List.<ReassignmentTarget>of();
+        var summary = issueSummary(actor, issue, shifts, !assignees.isEmpty());
         var link = new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title());
         var found = new Found(issue.foundNote(), issue.foundAttachmentId(),
             new Actor(issue.foundById(), issue.foundByName()), issue.foundAt());
         var latest = mapper.latestHandover(issue.id());
         Handover handover = latest == null ? null : new Handover(latest.id(), latest.targetShiftId(), latest.targetShiftName(),
             latest.done(), latest.next(), new Actor(latest.requestedById(), latest.requestedByName()), latest.requestedAt(),
-            latest.acceptedById() == null ? null : new Actor(latest.acceptedById(), latest.acceptedByName()), latest.acceptedAt());
+            latest.acceptedById() == null ? null : new Actor(latest.acceptedById(), latest.acceptedByName()),
+            latest.acceptedAt(), latest.cancelledAt());
         var targets = shifts.stream().map(shift -> new ShiftChoice(shift.id(), shift.name())).toList();
         var attempts = mapper.attempts(issue.id()).stream().map(row -> {
             Review review = row.decision() == null ? null : new Review(row.decision(), row.reason(),
@@ -328,7 +373,7 @@ class ClosingService {
         }).toList();
         var timeline = mapper.events(issue.id()).stream().map(row -> new Event(row.type(),
             new Actor(row.actorId(), row.actorName()), row.occurredAt(), row.note())).toList();
-        return new IssueDetail(summary, link, found, handover, targets, attempts, timeline);
+        return new IssueDetail(summary, link, found, handover, targets, attempts, timeline, assignees);
     }
 
     private OffsetDateTime now() {

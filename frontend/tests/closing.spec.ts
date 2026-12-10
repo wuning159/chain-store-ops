@@ -266,3 +266,48 @@ test('会话过期后立即登录会等待当前 CSRF 刷新', async ({ page }) 
   await expect(page.getByRole('alert')).toContainText('检查单不存在')
   expect(csrfReads).toBe(3)
 })
+
+test('店长转派未结异常后可以回看原交接', async ({ page }) => {
+  let issue: IssueDetail = {
+    id: 'awaiting', code: 'YC-0051', title: '后门未锁', storeId: store.id, storeName: store.name, businessDate,
+    status: 'AWAITING_ACCEPTANCE', assignee: accounts.night, reworkRequired: false, allowedActions: ['REASSIGN'],
+    inspection: { id: 'check-1', itemId: 'door', itemTitle: '检查后门' },
+    found: { note: '后门门锁松动', attachmentId: null, by: accounts.night, at },
+    handover: {
+      id: 'handover-1', targetShiftId: 'morning', targetShiftName: '早班', done: '已通知店长', next: '联系维修',
+      requestedBy: accounts.night, requestedAt: at, acceptedBy: null, acceptedAt: null,
+    },
+    handoverTargets: [],
+    reassignmentTargets: [{ accountId: accounts.morning.id, displayName: accounts.morning.displayName, shiftId: 'morning', shiftName: '早班' }],
+    attempts: [], timeline: [],
+  }
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'test-csrf' } })
+    if (path === '/api/session') return route.fulfill({ json: accounts.manager })
+    if (path === '/api/workspace') return route.fulfill({ json: { businessDate, stores: [store], inspections: [], issues: [issue] } })
+    if (path === '/api/issues/awaiting/reassignments') {
+      expect(request.headers()['x-csrf-token']).toBe('test-csrf')
+      expect(request.postDataJSON()).toEqual({ accountId: accounts.morning.id, shiftId: 'morning', note: '原负责人调店' })
+      issue = {
+        ...issue, status: 'IN_PROGRESS', assignee: accounts.morning, allowedActions: [], reassignmentTargets: [],
+        handover: issue.handover && { ...issue.handover, cancelledAt: at },
+        timeline: [{ type: 'REASSIGNED', by: accounts.manager, at, note: '原负责人调店' }],
+      }
+    }
+    return route.fulfill({ json: issue })
+  })
+
+  await page.goto('/')
+  await page.getByRole('link', { name: '查看并转派' }).click()
+  await page.getByRole('button', { name: '转派异常' }).click()
+  await page.getByLabel('接手店员与班次').selectOption({ label: '陈涛 · 早班' })
+  await page.getByLabel('转派原因').fill('原负责人调店')
+  await page.getByRole('button', { name: '确认转派' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('陈涛', { exact: true })).toBeVisible()
+  await expect(page.getByText(/原交接已因转派结束/)).toBeVisible()
+  await expect(page.getByText('联系维修')).toBeVisible()
+  await expect(page.getByText('店长转派', { exact: true })).toBeVisible()
+})

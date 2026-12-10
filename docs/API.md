@@ -2,6 +2,39 @@
 
 本轮用演示门店、班次和账户数据，验证「提交闭店检查 → 当班整改或跨班交接 → 店长退回或通过 → 总部追溯」。双方以本文为联调依据。字段、状态或路径需要调整时，先在两个开发聊天中沟通，由联调方同步此文档。
 
+## 门店与用户管理
+
+`GET /api/session` 返回 `canManage` 与 `mustChangePassword`。临时密码登录后可读会话、获取 CSRF、改密或退出。`POST /api/session/password` 接收 `{currentPassword,newPassword}`，成功返回 `204`，需重新登录。新密码至少 10 个字符，UTF-8 长度不超过 72 字节。
+
+| 接口 | 请求和响应 |
+| --- | --- |
+| `GET /api/admin` | 有管理权限的总部账号读取本组织的 `{stores,shifts,users}`。用户含 `id`、`username`、`displayName`、`role`、`storeId`、`shiftIds`、`enabled`、`canManage` |
+| `POST /api/admin/stores`、`PUT /api/admin/stores/{id}` | `{name,zoneId,businessDayStart}` |
+| `POST /api/admin/stores/{id}/shifts`、`PUT /api/admin/stores/{id}/shifts/{shiftId}` | `{name,startsAt,endsAt}`，时间使用本地 `HH:mm` |
+| `POST /api/admin/users` | `{username,displayName,role,storeId,shiftIds,password,canManage}`，初始密码登录后必须修改 |
+| `PUT /api/admin/users/{id}` | `{displayName,role,storeId,shiftIds,enabled,canManage}`，总部账号传 `storeId: null`，总部及店长账号传 `shiftIds: []` |
+| `POST /api/admin/users/{id}/password` | `{password}`，使原会话失效并要求首次登录改密 |
+| `POST /api/issues/{id}/reassignments` | 本店店长提交 `{accountId,shiftId,note}`，成功返回异常详情。可转派时，详情提供 `REASSIGN` 和候选 `reassignmentTargets` |
+
+管理接口写入成功返回 `204`。需要处理未结事项或补足班次、店长人员时返回 `409`。店长转派待接手的异常会取消原交接，详情中的该条交接带 `cancelledAt`，时间线记录 `REASSIGNED`。
+
+## 检查模板与计划
+
+总部账号可访问 `/api/planning`。检查计划权限按总部角色判定。
+
+| 接口 | 请求和响应 |
+| --- | --- |
+| `GET /api/planning` | `{stores,shifts,templates,plans}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name` |
+| `POST /api/planning/templates` | `{title,items}`，创建模板和版本 1 |
+| `PUT /api/planning/templates/{id}` | `{title,items,expectedVersion}`，发布新版本，编辑基线过期返回 `409` |
+| `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn}`，发布每日计划，日期不得早于门店当前营业日 |
+| `PUT /api/planning/plans/{id}/version` | `{templateVersion}`，为同一模板安排下一营业日生效的版本 |
+| `POST /api/planning/plans/{id}/stop` | 停止后续营业日下发，保留已下发任务 |
+
+模板列表提供最新 `version`、`title` 和 `items`。检查项字段为 `title`、`area`、`createsIssue` 和 `requiresPhotoOnFailure`。计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn` 和 `endsBefore`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
+
+写入成功返回 `204`。同一模板在同一门店班次的生效日期重叠时返回 `409`。
+
 ## 公共约定
 
 - 同源使用 `/api`，本地默认前端端口 5173 和后端端口 8080。列表用 JSON 对象返回，文件上传用 multipart。ID 都是字符串。日期为 `YYYY-MM-DD`，操作时间和截止时间为带偏移的 ISO 8601 时间。

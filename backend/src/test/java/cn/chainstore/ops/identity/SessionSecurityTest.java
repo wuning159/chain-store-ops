@@ -16,6 +16,9 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -24,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(SessionController.class)
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, SessionPasswordService.class})
 class SessionSecurityTest {
     @Autowired
     MockMvc mvc;
@@ -38,8 +41,7 @@ class SessionSecurityTest {
     @Test
     void loginAndLogoutUseSessionAndFreshCsrfToken() throws Exception {
         String password = UUID.randomUUID().toString();
-        when(mapper.findCredentials("night")).thenReturn(new IdentityMapper.Credentials(
-                "night", "org", "north-street", "night", "夜班店员", Role.STAFF, passwordEncoder.encode(password)));
+        mockCredentials(password, false);
 
         MvcResult csrf = mvc.perform(get("/api/csrf")).andExpect(status().isOk()).andReturn();
         MockHttpSession session = (MockHttpSession) csrf.getRequest().getSession(false);
@@ -78,6 +80,69 @@ class SessionSecurityTest {
         mvc.perform(get("/api/session")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/issues/example/attempts")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/session")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void temporaryPasswordGatesBusinessEndpointsUntilPasswordChange() throws Exception {
+        String temporary = UUID.randomUUID().toString();
+        String replacement = UUID.randomUUID().toString();
+        mockCredentials(temporary, true);
+        var session = signIn(temporary);
+        mvc.perform(get("/api/session").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mustChangePassword").value(true));
+        mvc.perform(get("/api/workspace").session(session))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("请先修改初始密码"));
+
+        MvcResult csrf = mvc.perform(get("/api/csrf").session(session)).andExpect(status().isOk()).andReturn();
+        mvc.perform(post("/api/session/password").session(session)
+                        .header(csrfValue(csrf, "$.headerName"), csrfValue(csrf, "$.token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"wrong","newPassword":"%s"}
+                                """.formatted(replacement)))
+                .andExpect(status().isBadRequest());
+
+        when(mapper.changePassword(eq("night"), eq(3L), anyString())).thenReturn(1);
+        mvc.perform(post("/api/session/password").session(session)
+                        .header(csrfValue(csrf, "$.headerName"), csrfValue(csrf, "$.token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"%s","newPassword":"%s"}
+                                """.formatted(temporary, replacement)))
+                .andExpect(status().isNoContent());
+        assertTrue(session.isInvalid());
+        verify(mapper).changePassword(eq("night"), eq(3L), anyString());
+    }
+
+    @Test
+    void accountVersionChangeRevokesAnExistingSession() throws Exception {
+        String password = UUID.randomUUID().toString();
+        mockCredentials(password, false);
+        var session = signIn(password);
+        when(mapper.findAccount("night")).thenReturn(new Account(
+                "night", "org", "north-street", "night", "夜班店员", Role.STAFF, true, false, false, 4));
+        mvc.perform(get("/api/session").session(session))
+                .andExpect(status().isUnauthorized());
+        assertTrue(session.isInvalid());
+    }
+
+    private void mockCredentials(String password, boolean mustChangePassword) {
+        var credentials = new IdentityMapper.Credentials("night", "org", "north-street", "night", "夜班店员",
+                Role.STAFF, passwordEncoder.encode(password), true, false, mustChangePassword, 3);
+        when(mapper.findCredentials("night")).thenReturn(credentials);
+        when(mapper.findAccount("night")).thenReturn(credentials.account());
+    }
+
+    private MockHttpSession signIn(String password) throws Exception {
+        MvcResult csrf = mvc.perform(get("/api/csrf")).andExpect(status().isOk()).andReturn();
+        return (MockHttpSession) mvc.perform(post("/api/session")
+                        .session((MockHttpSession) csrf.getRequest().getSession(false))
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("username", "night").param("password", password)
+                        .header(csrfValue(csrf, "$.headerName"), csrfValue(csrf, "$.token")))
+                .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
     }
 
     private static String csrfValue(MvcResult response, String path) throws Exception {

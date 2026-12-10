@@ -2,7 +2,7 @@
   <img src="./docs/images/xunban-banner.png" alt="Xunban" width="100%">
 </h1>
 
-<p align="center"><strong>Store operations for chains</strong><br>Closing checks, shift handovers, and manager review</p>
+<p align="center"><strong>Store operations for chains</strong><br>Store setup, daily checks, and issue resolution across shifts</p>
 
 <p align="center">
   <a href="./backend/README.md"><img src="https://img.shields.io/badge/Java-21-b65b30?style=flat" alt="Java 21"></a>
@@ -21,16 +21,16 @@
 
 ## Overview
 
-Xunban helps store teams complete daily checks and follow up on issues across shifts. Operations teams at headquarters can see which stores have submitted their checks, which issues still need attention, and who is responsible for each one.
+Xunban helps chain stores get set up and run daily checks. Headquarters configures stores, shifts, and accounts, then publishes check plans using reusable templates. Store teams complete their checks and follow up on issues across shifts until the manager signs off.
 
-The first version covers restaurant closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
+The current workflow covers restaurant closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
 
 ## Workspaces
 
 | Workspace | What you can do |
 | --- | --- |
-| **Headquarters** | Filter by store and business date to see overdue checks, open issues, and fixes awaiting review. Open an issue to see its history. |
-| **Store manager** | Compare the original and follow-up photos. Approve the fix to close the issue, or return it to the employee who submitted it with a reason. |
+| **Headquarters** | Publish daily check plans by store and shift, then track submissions and open issues by business date. Authorized account administrators can set up stores and shifts, onboard staff with temporary passwords, and disable accounts. |
+| **Store manager** | Compare the original and follow-up photos, then approve the fix or return it with a reason. Reassign an issue that is in progress or awaiting handover to another employee at the same store. |
 | **Store staff** | Complete the closing checklist, photograph a finding, and fix it during the shift or hand it over with notes for the next shift. |
 
 ## Quick start
@@ -53,6 +53,16 @@ npm run dev
 ```
 
 Open the address printed by Vite, usually [localhost:5173](http://localhost:5173). Sign in as `night` or `morning` for store staff, `manager` for the store manager, or `hq` for headquarters. The demo accounts use the `CHAINSTORE_DEMO_PASSWORD` you set locally.
+
+### Set up a new store and publish its first check
+
+1. Sign in as `hq`. Open **Stores and accounts (门店与账号)** to create a store, add a shift, and create an employee account with a temporary password. The employee changes the password on first sign-in.
+2. Open **Check plans (检查计划)**. Create a checklist template and publish a daily plan for the new store and shift. If the plan starts on the store's current business date, the first check is available immediately in the employee's workspace.
+3. Sign in as the new employee, change the temporary password, and submit the check from the workspace.
+
+Headquarters can switch template versions or stop issuing checks. Changes to active plans take effect on the next business date. Future plans use their scheduled start date. Checks already issued retain their original items and version.
+
+To start with your own database, follow the instructions for creating your first headquarters administrator. [Initial administrator setup (中文)](./backend/README.md#初始化管理员)
 
 ## Workflow example
 

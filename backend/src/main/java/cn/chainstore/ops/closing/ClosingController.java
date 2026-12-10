@@ -58,6 +58,12 @@ class ClosingController {
         return service.acceptHandover(actor, id, handoverId);
     }
 
+    @PostMapping("/issues/{id}/reassignments")
+    IssueDetail reassign(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
+                         @Valid @RequestBody ReassignmentRequest request) {
+        return service.reassign(actor, id, request);
+    }
+
     @PostMapping("/issues/{id}/attempts")
     IssueDetail fix(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
                     @Valid @RequestBody FixRequest request) {

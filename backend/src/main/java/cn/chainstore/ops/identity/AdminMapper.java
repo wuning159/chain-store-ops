@@ -1,0 +1,121 @@
+package cn.chainstore.ops.identity;
+
+import java.util.List;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+interface AdminMapper {
+    @Select("""
+        SELECT id, organization_id, store_id, username, display_name, role, enabled, can_manage,
+               must_change_password, session_version
+        FROM accounts WHERE organization_id = #{organizationId} ORDER BY display_name, id
+        """)
+    List<Account> users(String organizationId);
+
+    @Select("""
+        SELECT h.id, h.store_id, h.name, h.starts_at, h.ends_at
+        FROM store_shifts h JOIN stores s ON s.id = h.store_id
+        WHERE s.organization_id = #{organizationId}
+        ORDER BY h.name, h.id
+        """)
+    List<Shift> shifts(String organizationId);
+
+    @Select("""
+        SELECT m.account_id, m.shift_id FROM staff_shifts m JOIN accounts a ON a.id = m.account_id
+        WHERE a.organization_id = #{organizationId} ORDER BY m.shift_id
+        """)
+    List<ShiftAssignment> assignments(String organizationId);
+
+    @Insert("""
+        INSERT INTO store_shifts (id, store_id, name, starts_at, ends_at)
+        VALUES (#{id}, #{storeId}, #{name}, #{startsAt}, #{endsAt})
+        """)
+    void insertShift(Shift shift);
+
+    @Update("""
+        UPDATE store_shifts SET name = #{name}, starts_at = #{startsAt}, ends_at = #{endsAt}
+        WHERE id = #{id} AND store_id = #{storeId}
+        """)
+    int updateShift(Shift shift);
+
+    @Insert("""
+        INSERT INTO accounts (id, organization_id, store_id, username, display_name, role, password_hash,
+                              can_manage, must_change_password)
+        VALUES (#{user.id}, #{user.organizationId}, #{user.storeId}, #{user.username}, #{user.displayName},
+                #{user.role}, #{passwordHash}, #{user.canManage}, true)
+        ON CONFLICT (username) DO NOTHING
+        """)
+    int insertUser(@Param("user") Account user, @Param("passwordHash") String passwordHash);
+
+    @Update("""
+        UPDATE accounts SET store_id = #{user.storeId}, display_name = #{user.displayName}, role = #{user.role},
+            enabled = #{user.enabled}, can_manage = #{user.canManage},
+            session_version = session_version + #{versionChange}
+        WHERE id = #{user.id} AND organization_id = #{user.organizationId}
+        """)
+    void updateUser(@Param("user") Account user, @Param("versionChange") int versionChange);
+
+    @Update("""
+        UPDATE accounts SET password_hash = #{passwordHash}, must_change_password = true,
+            session_version = session_version + 1
+        WHERE id = #{id} AND organization_id = #{organizationId}
+        """)
+    void resetPassword(@Param("id") String id, @Param("organizationId") String organizationId,
+                       @Param("passwordHash") String passwordHash);
+
+    @Delete("DELETE FROM staff_shifts WHERE account_id = #{accountId}")
+    void deleteAssignments(String accountId);
+
+    @Select("SELECT shift_id FROM staff_shifts WHERE account_id = #{accountId} ORDER BY shift_id")
+    List<String> userShiftIds(String accountId);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM issues WHERE assignee_id = #{accountId} AND status <> 'CLOSED')")
+    boolean ownsOpenIssue(String accountId);
+
+    @Select("""
+        SELECT EXISTS (SELECT 1 FROM issues WHERE store_id = #{storeId} AND status <> 'CLOSED')
+            AND NOT EXISTS (
+                SELECT 1 FROM accounts WHERE store_id = #{storeId} AND id <> #{id}
+                  AND role = 'MANAGER' AND enabled AND NOT must_change_password
+            )
+        """)
+    boolean wouldLeaveOpenIssuesWithoutManager(@Param("storeId") String storeId, @Param("id") String id);
+
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM accounts
+            WHERE organization_id = #{organizationId} AND can_manage
+        )
+        """)
+    boolean hasAdministrator(String organizationId);
+
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM accounts
+            WHERE organization_id = #{organizationId} AND can_manage AND enabled AND id <> #{id}
+        )
+        """)
+    boolean hasOtherEnabledAdministrator(@Param("organizationId") String organizationId, @Param("id") String id);
+
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM issue_handovers h
+            JOIN issues u ON u.id = h.issue_id
+            WHERE h.target_shift_id = #{shiftId} AND h.accepted_at IS NULL AND h.cancelled_at IS NULL
+              AND u.status = 'AWAITING_ACCEPTANCE'
+              AND NOT EXISTS (
+                  SELECT 1 FROM staff_shifts m JOIN accounts a ON a.id = m.account_id
+                  WHERE m.shift_id = h.target_shift_id AND m.store_id = h.store_id
+                    AND a.role = 'STAFF' AND a.enabled AND NOT a.must_change_password AND a.id <> u.assignee_id
+              )
+        )
+        """)
+    boolean hasUncoveredHandover(String shiftId);
+
+    record ShiftAssignment(String accountId, String shiftId) {}
+}

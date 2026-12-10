@@ -1,0 +1,157 @@
+package cn.chainstore.ops.closing;
+
+import static cn.chainstore.ops.closing.PlanningApi.*;
+import static cn.chainstore.ops.common.ApiException.*;
+
+import cn.chainstore.ops.closing.PlanningMapper.TemplateHead;
+import cn.chainstore.ops.identity.Account;
+import cn.chainstore.ops.identity.IdentityService;
+import cn.chainstore.ops.identity.Role;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+class PlanningService {
+    private final PlanningMapper mapper;
+    private final IdentityService identity;
+    private final ClosingGeneration generation;
+    private final Clock clock;
+
+    PlanningService(PlanningMapper mapper, IdentityService identity, ClosingGeneration generation, Clock clock) {
+        this.mapper = mapper;
+        this.identity = identity;
+        this.generation = generation;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public Overview overview(Account actor) {
+        requireHeadquarters(actor);
+        identity.requireCurrentBusinessActor(actor);
+        var at = clock.instant();
+        var stores = identity.visibleStores(actor).stream()
+            .map(store -> new StoreOption(store.id(), store.name(), identity.businessDate(store, at))).toList();
+        var templates = mapper.templates(actor.organizationId()).stream()
+            .map(row -> new TemplateView(row.id(), row.title(), row.version(), mapper.items(row.id(), row.version()))).toList();
+        return new Overview(stores, mapper.shifts(actor.organizationId()), templates, mapper.plans(actor.organizationId()));
+    }
+
+    @Transactional
+    public void createTemplate(Account actor, TemplateInput input) {
+        lockForWrite(actor);
+        String id = UUID.randomUUID().toString();
+        mapper.createTemplate(id, actor.organizationId());
+        writeVersion(id, 1, input);
+    }
+
+    @Transactional
+    public void updateTemplate(Account actor, String id, TemplateInput input) {
+        lockForWrite(actor);
+        var current = requireVersion(actor, id, null);
+        if (input.expectedVersion() == null) {
+            throw badRequest("请指定编辑时的模板版本");
+        }
+        if (current.version() != input.expectedVersion()) {
+            throw conflict("模板已更新，请刷新后重新编辑");
+        }
+        int version = current.version() + 1;
+        writeVersion(id, version, input);
+        mapper.updateTemplate(id, version);
+    }
+
+    @Transactional
+    public void createPlan(Account actor, PlanInput input) {
+        lockForWrite(actor);
+        var store = identity.requireStore(actor, input.storeId());
+        identity.shift(store.id(), input.shiftId());
+        var today = identity.businessDate(store, clock.instant());
+        if (input.startsOn().isBefore(today)) {
+            throw badRequest("开始日期不能早于门店当前营业日");
+        }
+        var version = requireVersion(actor, input.templateId(), input.templateVersion());
+        if (mapper.hasOverlap(input)) {
+            throw conflict("该门店班次已有此模板的计划，请先停用原计划或调整开始日期");
+        }
+        String id = UUID.randomUUID().toString();
+        mapper.createPlan(id, input, version.title());
+        scheduleVersion(id, input.startsOn(), version);
+        if (today.equals(input.startsOn())) {
+            generation.generatePlan(id);
+        }
+    }
+
+    @Transactional
+    public void switchVersion(Account actor, String id, int versionNumber) {
+        lockForWrite(actor);
+        var plan = requireManagedPlan(actor, id);
+        var effectiveOn = nextEffectiveDate(actor, plan);
+        if (plan.endsBefore() != null && !effectiveOn.isBefore(plan.endsBefore())) {
+            throw conflict("计划已停止下发，无法切换版本");
+        }
+        var version = requireVersion(actor, plan.templateId(), versionNumber);
+        scheduleVersion(id, effectiveOn, version);
+    }
+
+    @Transactional
+    public void stopPlan(Account actor, String id) {
+        lockForWrite(actor);
+        var plan = requireManagedPlan(actor, id);
+        if (plan.endsBefore() == null) {
+            mapper.stopPlan(id, nextEffectiveDate(actor, plan));
+        }
+    }
+
+    private void writeVersion(String id, int version, TemplateInput input) {
+        mapper.createVersion(new TemplateHead(id, input.title().strip(), version));
+        for (int index = 0; index < input.items().size(); index++) {
+            var item = input.items().get(index);
+            mapper.createItem(id, version, index + 1, new TemplateItem(item.title().strip(), item.area().strip(),
+                item.createsIssue(), item.requiresPhotoOnFailure()));
+        }
+    }
+
+    private void scheduleVersion(String planId, LocalDate date, TemplateHead version) {
+        // 任务生成只读取与营业日匹配的计划版本，模板后续编辑不会改写检查项。
+        mapper.copyPlanItems(planId, version);
+        mapper.recordRevision(planId, date, version);
+    }
+
+    private LocalDate nextEffectiveDate(Account actor, PlanView plan) {
+        var store = identity.requireStore(actor, plan.storeId());
+        var tomorrow = identity.businessDate(store, clock.instant()).plusDays(1);
+        return tomorrow.isAfter(plan.startsOn()) ? tomorrow : plan.startsOn();
+    }
+
+    private TemplateHead requireVersion(Account actor, String id, Integer version) {
+        var template = mapper.version(actor.organizationId(), id, version);
+        if (template == null) {
+            throw notFound("模板或指定版本不存在");
+        }
+        return template;
+    }
+
+    private PlanView requireManagedPlan(Account actor, String id) {
+        var plan = mapper.plan(actor.organizationId(), id);
+        if (plan == null) {
+            throw notFound("检查计划不存在");
+        }
+        if (plan.templateId() == null) {
+            throw conflict("该计划由演示配置提供，请新建自定义计划");
+        }
+        return plan;
+    }
+
+    private void lockForWrite(Account actor) {
+        requireHeadquarters(actor);
+        identity.requireOrganizationWrite(actor);
+    }
+
+    private static void requireHeadquarters(Account actor) {
+        if (actor.role() != Role.HQ) {
+            throw forbidden("只有总部账号可以管理检查模板与计划");
+        }
+    }
+}

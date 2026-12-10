@@ -1,0 +1,326 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue'
+import {
+  api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
+  type PlanFields, type PlanningWorkspace,
+} from '../api'
+
+type Editor = 'checklist' | 'publish' | 'version' | 'stop'
+type DraftItem = ChecklistItem & { key: number }
+
+const MAX_ITEMS = 100
+const MAX_TEXT_LENGTH = 100
+const emit = defineEmits<{ changed: [] }>()
+const workspace = ref<PlanningWorkspace>()
+const loading = ref(false)
+const saving = ref(false)
+const loadError = ref('')
+const saveError = ref('')
+const feedback = ref('')
+const dialog = ref<HTMLDialogElement>()
+const editor = ref<Editor>('checklist')
+const templateToEdit = ref<ChecklistTemplate>()
+const planToEdit = ref<ChecklistPlan>()
+const templateTitle = ref('')
+const items = ref<DraftItem[]>([])
+let nextItemKey = 0
+const planFields = ref<Omit<PlanFields, 'templateVersion'>>({ storeId: '', shiftId: '', templateId: '', startsOn: '' })
+
+const activeStore = computed(() => workspace.value?.stores.find(store => store.id === planFields.value.storeId))
+const availableShifts = computed(() => workspace.value?.shifts.filter(shift => shift.storeId === planFields.value.storeId) ?? [])
+const selectedTemplate = computed(() => workspace.value?.templates.find(template => template.id === planFields.value.templateId))
+const latestPlanTemplate = computed(() => workspace.value?.templates.find(template => template.id === planToEdit.value?.templateId))
+const eligibleStores = computed(() => workspace.value?.stores.filter(store =>
+  workspace.value?.shifts.some(shift => shift.storeId === store.id)) ?? [])
+const dialogTitle = computed(() => {
+  if (editor.value === 'checklist') return templateToEdit.value ? '保存模板新版本' : '新建模板'
+  if (editor.value === 'publish') return '发布计划'
+  if (editor.value === 'version') return '切换模板版本'
+  return '停用计划'
+})
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    workspace.value = await api.planning()
+  } catch (error) {
+    loadError.value = messageFor(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+function storeName(id: string) {
+  return workspace.value?.stores.find(store => store.id === id)?.name ?? '未知门店'
+}
+
+function shiftName(id: string) {
+  return workspace.value?.shifts.find(shift => shift.id === id)?.name ?? '未知班次'
+}
+
+function planStatus(plan: ChecklistPlan) {
+  if (!plan.templateId) return '演示计划'
+  const businessDate = workspace.value?.stores.find(store => store.id === plan.storeId)?.businessDate ?? ''
+  if (plan.endsBefore && (plan.endsBefore <= businessDate || plan.endsBefore <= plan.startsOn)) return '已停用'
+  if (plan.endsBefore) return '待停用'
+  return plan.startsOn > businessDate ? '待生效' : '执行中'
+}
+
+function hasNewVersion(plan: ChecklistPlan) {
+  return workspace.value?.templates.some(template => template.id === plan.templateId && template.version !== plan.version)
+}
+
+async function open(mode: Editor) {
+  editor.value = mode
+  saveError.value = ''
+  feedback.value = ''
+  await nextTick()
+  dialog.value?.showModal()
+}
+
+function addItem() {
+  items.value.push({ key: nextItemKey++, title: '', area: '', createsIssue: true, requiresPhotoOnFailure: false })
+}
+
+function editTemplate(template?: ChecklistTemplate) {
+  templateToEdit.value = template
+  templateTitle.value = template?.title ?? ''
+  items.value = template?.items.map(item => ({ ...item, key: nextItemKey++ })) ?? []
+  if (!items.value.length) addItem()
+  void open('checklist')
+}
+
+function selectStore() {
+  planFields.value.shiftId = availableShifts.value[0]?.id ?? ''
+  planFields.value.startsOn = activeStore.value?.businessDate ?? ''
+}
+
+function openPlan() {
+  planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
+  planFields.value.storeId = eligibleStores.value[0]?.id ?? ''
+  selectStore()
+  void open('publish')
+}
+
+function editPlan(mode: 'version' | 'stop', plan: ChecklistPlan) {
+  planToEdit.value = plan
+  void open(mode)
+}
+
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    switch (editor.value) {
+      case 'checklist': {
+        const payload = {
+          title: templateTitle.value,
+          items: items.value.map(({ title, area, createsIssue, requiresPhotoOnFailure }) =>
+            ({ title, area, createsIssue, requiresPhotoOnFailure })),
+        }
+        const original = templateToEdit.value
+        if (original) await api.reviseChecklist(original.id, { ...payload, expectedVersion: original.version })
+        else await api.createChecklist(payload)
+        feedback.value = '模板版本已保存。'
+        break
+      }
+      case 'publish':
+        if (!selectedTemplate.value) return
+        await api.publishPlan({ ...planFields.value, templateVersion: selectedTemplate.value.version })
+        feedback.value = '计划已发布。'
+        break
+      case 'version':
+        if (!planToEdit.value || !latestPlanTemplate.value) return
+        await api.updatePlanVersion(planToEdit.value.id, latestPlanTemplate.value.version)
+        feedback.value = '模板版本切换已安排。'
+        break
+      case 'stop':
+        if (!planToEdit.value) return
+        await api.stopPlan(planToEdit.value.id)
+        feedback.value = '计划停用已安排。'
+        break
+    }
+    dialog.value?.close()
+    emit('changed')
+    await load()
+  } catch (error) {
+    saveError.value = messageFor(error)
+  } finally {
+    saving.value = false
+  }
+}
+
+function preventCancelWhileSaving(event: Event) {
+  if (saving.value) event.preventDefault()
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="planning-view">
+    <header class="page-heading">
+      <h1>检查模板与计划</h1>
+      <p>设置闭店检查项目，按门店营业日和班次下发任务。</p>
+    </header>
+
+    <p v-if="feedback" class="notice" role="status">{{ feedback }}</p>
+    <div v-if="loadError" class="notice error" role="alert">
+      {{ loadError }}
+      <button class="btn" type="button" :disabled="loading" @click="load">重试</button>
+    </div>
+    <p v-if="loading && !workspace" class="surface empty" role="status">正在读取检查计划…</p>
+
+    <template v-if="workspace">
+      <section class="surface planning-panel" aria-labelledby="checklists-title">
+        <div class="panel-heading">
+          <h2 id="checklists-title">检查模板</h2>
+          <button class="btn primary" type="button" :disabled="loading" @click="editTemplate()">新建模板</button>
+        </div>
+        <div v-if="workspace.templates.length" class="table-wrap" role="region" aria-label="模板列表" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">模板名称</th><th scope="col">最新版本</th><th scope="col">检查项目</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="template in workspace.templates" :key="template.id">
+                <th scope="row">{{ template.title }}</th>
+                <td>第 {{ template.version }} 版</td>
+                <td>{{ template.items.length }} 项</td>
+                <td>
+                  <button class="btn" type="button" :disabled="loading" :aria-label="'编辑模板 ' + template.title" @click="editTemplate(template)">编辑</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="empty">暂无模板。新建模板后可安排门店执行。</p>
+      </section>
+
+      <section class="surface planning-panel" aria-labelledby="plans-title">
+        <div class="panel-heading">
+          <h2 id="plans-title">派单计划</h2>
+          <button class="btn primary" type="button" :disabled="loading || !workspace.templates.length || !eligibleStores.length" @click="openPlan">发布计划</button>
+        </div>
+        <p v-if="!eligibleStores.length" class="panel-hint">请先在「门店与账号」配置至少一个门店班次。</p>
+        <div v-if="workspace.plans.length" class="table-wrap" role="region" aria-label="计划列表" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">模板名称</th><th scope="col">门店与班次</th><th scope="col">营业日期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="plan in workspace.plans" :key="plan.id">
+                <th scope="row">{{ plan.title }}</th>
+                <td>{{ storeName(plan.storeId) }} · {{ shiftName(plan.shiftId) }}</td>
+                <td>
+                  <div>{{ plan.startsOn }} 起</div>
+                  <small v-if="plan.endsBefore">{{ plan.endsBefore }} 起停止下发</small>
+                </td>
+                <td>第 {{ plan.version }} 版<small v-if="plan.revisionStartsOn > plan.startsOn"> · {{ plan.revisionStartsOn }} 生效</small></td>
+                <td><span class="badge">{{ planStatus(plan) }}</span></td>
+                <td>
+                  <div v-if="plan.templateId && !plan.endsBefore" class="row-actions">
+                    <button v-if="hasNewVersion(plan)" class="btn" type="button" :disabled="loading" @click="editPlan('version', plan)">切换新版</button>
+                    <button class="btn" type="button" :disabled="loading" @click="editPlan('stop', plan)">停用</button>
+                  </div>
+                  <span v-else>—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="empty">暂无派单计划。</p>
+      </section>
+    </template>
+
+    <dialog ref="dialog" class="surface planning-dialog" aria-labelledby="planning-dialog-title" @cancel="preventCancelWhileSaving">
+      <form @submit.prevent="save">
+        <h2 id="planning-dialog-title">{{ dialogTitle }}</h2>
+        <fieldset class="planning-fields" :disabled="saving">
+          <template v-if="editor === 'checklist'">
+            <label for="checklist-title">模板名称</label>
+            <input id="checklist-title" v-model.trim="templateTitle" :maxlength="MAX_TEXT_LENGTH" required>
+            <p v-if="templateToEdit" class="field-hint">当前第 {{ templateToEdit.version }} 版。保存后，可在派单计划中切换到新版本。</p>
+            <fieldset v-for="(item, index) in items" :key="item.key" class="checklist-item">
+              <legend>检查项 {{ index + 1 }}</legend>
+              <div class="item-fields">
+                <label>
+                  检查内容
+                  <input v-model.trim="item.title" :maxlength="MAX_TEXT_LENGTH" required>
+                </label>
+                <label>
+                  所属区域
+                  <input v-model.trim="item.area" :maxlength="MAX_TEXT_LENGTH" required>
+                </label>
+              </div>
+              <div class="row-actions item-options">
+                <label class="checkbox-row"><input v-model="item.createsIssue" type="checkbox"> 异常时建单</label>
+                <label class="checkbox-row"><input v-model="item.requiresPhotoOnFailure" type="checkbox"> 异常时必拍照</label>
+                <button class="btn remove-item" type="button" :disabled="items.length === 1"
+                  :aria-label="'移除检查项 ' + (index + 1)" @click="items.splice(index, 1)">移除</button>
+              </div>
+            </fieldset>
+            <button class="btn add-item" type="button" :disabled="items.length >= MAX_ITEMS" @click="addItem">添加检查项</button>
+          </template>
+          <template v-else-if="editor === 'publish'">
+            <label for="plan-template">检查模板</label>
+            <select id="plan-template" v-model="planFields.templateId" required>
+              <option v-for="template in workspace?.templates" :key="template.id" :value="template.id">{{ template.title }} · 第 {{ template.version }} 版</option>
+            </select>
+            <label for="plan-store">门店</label>
+            <select id="plan-store" v-model="planFields.storeId" required @change="selectStore">
+              <option v-for="store in eligibleStores" :key="store.id" :value="store.id">{{ store.name }}</option>
+            </select>
+            <label for="plan-shift">执行班次</label>
+            <select id="plan-shift" v-model="planFields.shiftId" required>
+              <option v-for="shift in availableShifts" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
+            </select>
+            <label for="plan-start">开始营业日</label>
+            <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
+          </template>
+          <template v-else-if="planToEdit">
+            <p class="plan-context">{{ planToEdit.title }} · {{ storeName(planToEdit.storeId) }} · {{ shiftName(planToEdit.shiftId) }}</p>
+            <p v-if="editor === 'version'" class="field-hint">切换至第 {{ latestPlanTemplate?.version }} 版后，从下一营业日开始的新任务采用此版本。尚未开始的计划从计划开始日采用新版本。</p>
+            <p v-else class="field-hint">从下一营业日起停止下发任务。尚未开始的计划从计划开始日停用。门店可以继续处理已下发的任务。</p>
+          </template>
+        </fieldset>
+        <p v-if="saveError" class="notice error" role="alert">{{ saveError }}</p>
+        <div class="row-actions dialog-actions">
+          <button class="btn" type="button" :disabled="saving" @click="dialog?.close()">取消</button>
+          <button class="btn primary" type="submit" :disabled="saving">{{ saving ? '正在提交…' : editor === 'checklist' ? '保存模板' : '确认' }}</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+</template>
+
+<style scoped>
+.planning-view { display: grid; gap: 14px; }
+.planning-view .page-heading, .planning-view .notice { margin-bottom: 0; }
+.planning-panel { min-width: 0; overflow: hidden; }
+.panel-heading, .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-heading { justify-content: space-between; padding: 12px 16px; }
+.panel-heading h2, .planning-dialog h2 { margin: 0; font-size: 17px; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+thead { background: var(--bg-subtle); }
+th, td { padding: 9px 16px; border-top: 1px solid var(--border-subtle); text-align: start; }
+th { font-weight: 650; }
+td, small { color: var(--ink-secondary); }
+.row-actions .btn { white-space: nowrap; }
+.planning-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; }
+.planning-dialog::backdrop { background: #18212b8c; }
+.planning-dialog form, .planning-fields { display: grid; gap: 12px; }
+.planning-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.planning-fields label, .checklist-item legend { font-weight: 650; }
+.checklist-item { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
+.item-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.item-fields label { display: grid; gap: 4px; min-width: 0; }
+.item-fields input { width: 100%; }
+.item-options { margin-top: 8px; }
+.checkbox-row { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.field-hint, .panel-hint { margin: 0; color: var(--ink-secondary); font-size: 13px; }
+.panel-hint { padding: 0 16px; }
+.plan-context { margin: 0; font-weight: 650; }
+.remove-item { margin-inline-start: auto; }
+.add-item { justify-self: start; }
+.dialog-actions { justify-content: flex-end; }
+</style>

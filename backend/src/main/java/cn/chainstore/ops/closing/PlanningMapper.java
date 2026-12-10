@@ -1,0 +1,120 @@
+package cn.chainstore.ops.closing;
+
+import static cn.chainstore.ops.closing.PlanningApi.*;
+
+import java.time.LocalDate;
+import java.util.List;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+interface PlanningMapper {
+    @Select("""
+        SELECT sh.id, sh.store_id, sh.name FROM store_shifts sh JOIN stores s ON s.id = sh.store_id
+        WHERE s.organization_id = #{organizationId}
+        ORDER BY sh.store_id, sh.starts_at, sh.id
+        """)
+    List<ShiftOption> shifts(String organizationId);
+
+    @Select("""
+        SELECT t.id, v.title, v.version
+        FROM closing_templates t JOIN closing_template_versions v
+          ON v.template_id = t.id AND v.version = t.current_version
+        WHERE t.organization_id = #{organizationId}
+        ORDER BY v.title, t.id
+        """)
+    List<TemplateHead> templates(String organizationId);
+
+    @Select("""
+        SELECT t.id, v.title, v.version
+        FROM closing_templates t JOIN closing_template_versions v
+          ON v.template_id = t.id AND v.version = COALESCE(#{version,jdbcType=INTEGER}, t.current_version)
+        WHERE t.organization_id = #{organizationId} AND t.id = #{id}
+        """)
+    TemplateHead version(@Param("organizationId") String organizationId, @Param("id") String id,
+                         @Param("version") Integer version);
+
+    @Select("""
+        SELECT title, area, creates_issue, requires_photo_on_failure FROM closing_template_items
+        WHERE template_id = #{id} AND version = #{version}
+        ORDER BY position
+        """)
+    List<TemplateItem> items(@Param("id") String id, @Param("version") int version);
+
+    @Insert("INSERT INTO closing_templates (id, organization_id, current_version) VALUES (#{id}, #{organizationId}, 1)")
+    void createTemplate(@Param("id") String id, @Param("organizationId") String organizationId);
+
+    @Update("UPDATE closing_templates SET current_version = #{version} WHERE id = #{id}")
+    void updateTemplate(@Param("id") String id, @Param("version") int version);
+
+    @Insert("INSERT INTO closing_template_versions (template_id, version, title) VALUES (#{id}, #{version}, #{title})")
+    void createVersion(TemplateHead version);
+
+    @Insert("""
+        INSERT INTO closing_template_items (template_id, version, position, title, area, creates_issue,
+                                            requires_photo_on_failure)
+        VALUES (#{id}, #{version}, #{position}, #{item.title}, #{item.area}, #{item.createsIssue},
+                #{item.requiresPhotoOnFailure})
+        """)
+    void createItem(@Param("id") String id, @Param("version") int version, @Param("position") int position,
+                    @Param("item") TemplateItem item);
+
+    String PLAN_VIEW = """
+        SELECT p.id, p.store_id, p.shift_id, p.template_id, COALESCE(r.title, p.title) AS title,
+            COALESCE(r.template_version, p.template_version) AS version, p.starts_on,
+            COALESCE(r.effective_on, p.starts_on) AS revision_starts_on, p.ends_before
+        FROM closing_plans p JOIN stores s ON s.id = p.store_id
+        LEFT JOIN LATERAL (
+            SELECT template_version, title, effective_on FROM closing_plan_revisions
+            WHERE plan_id = p.id AND (p.ends_before IS NULL OR effective_on < p.ends_before)
+            ORDER BY effective_on DESC LIMIT 1
+        ) r ON true
+        WHERE s.organization_id = #{organizationId}
+        """;
+
+    @Select(PLAN_VIEW + "ORDER BY p.starts_on DESC, p.id")
+    List<PlanView> plans(String organizationId);
+
+    @Select(PLAN_VIEW + "AND p.id = #{id}")
+    PlanView plan(@Param("organizationId") String organizationId, @Param("id") String id);
+
+    @Select("""
+        SELECT EXISTS (SELECT 1 FROM closing_plans
+            WHERE store_id = #{input.storeId} AND shift_id = #{input.shiftId} AND template_id = #{input.templateId}
+              AND (ends_before IS NULL OR (ends_before > starts_on AND ends_before > #{input.startsOn})))
+        """)
+    boolean hasOverlap(@Param("input") PlanInput input);
+
+    @Insert("""
+        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, template_id)
+        VALUES (#{id}, #{input.storeId}, #{input.shiftId}, #{title}, #{input.templateVersion},
+                #{input.startsOn}, #{input.templateId})
+        """)
+    void createPlan(@Param("id") String id, @Param("input") PlanInput input, @Param("title") String title);
+
+    @Insert("""
+        INSERT INTO closing_plan_items (plan_id, template_version, position, title, area, creates_issue,
+                                        requires_photo_on_failure)
+        SELECT #{planId}, version, position, title, area, creates_issue, requires_photo_on_failure
+        FROM closing_template_items WHERE template_id = #{version.id} AND version = #{version.version}
+        ON CONFLICT (plan_id, template_version, position) DO NOTHING
+        """)
+    void copyPlanItems(@Param("planId") String planId, @Param("version") TemplateHead version);
+
+    @Insert("""
+        INSERT INTO closing_plan_revisions (plan_id, effective_on, template_version, title)
+        VALUES (#{planId}, #{effectiveOn}, #{version.version}, #{version.title})
+        ON CONFLICT (plan_id, effective_on) DO UPDATE
+            SET template_version = EXCLUDED.template_version, title = EXCLUDED.title
+        """)
+    void recordRevision(@Param("planId") String planId, @Param("effectiveOn") LocalDate effectiveOn,
+                        @Param("version") TemplateHead version);
+
+    @Update("UPDATE closing_plans SET ends_before = #{endsBefore} WHERE id = #{id}")
+    void stopPlan(@Param("id") String id, @Param("endsBefore") LocalDate endsBefore);
+
+    record TemplateHead(String id, String title, int version) {}
+}
