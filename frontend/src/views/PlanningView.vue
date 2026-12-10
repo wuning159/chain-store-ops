@@ -4,6 +4,7 @@ import {
   api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
   type PlanFields, type PlanningWorkspace,
 } from '../api'
+import { inspectionTypeName } from '../presentation'
 
 type Editor = 'checklist' | 'publish' | 'version' | 'stop'
 type DraftItem = ChecklistItem & { key: number }
@@ -24,7 +25,9 @@ const planToEdit = ref<ChecklistPlan>()
 const templateTitle = ref('')
 const items = ref<DraftItem[]>([])
 let nextItemKey = 0
-const planFields = ref<Omit<PlanFields, 'templateVersion'>>({ storeId: '', shiftId: '', templateId: '', startsOn: '' })
+const planFields = ref<Omit<PlanFields, 'templateVersion'>>({
+  storeId: '', shiftId: '', templateId: '', startsOn: '', inspectionType: 'CLOSING',
+})
 
 const activeStore = computed(() => workspace.value?.stores.find(store => store.id === planFields.value.storeId))
 const availableShifts = computed(() => workspace.value?.shifts.filter(shift => shift.storeId === planFields.value.storeId) ?? [])
@@ -99,6 +102,7 @@ function selectStore() {
 function openPlan() {
   planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
   planFields.value.storeId = eligibleStores.value[0]?.id ?? ''
+  planFields.value.inspectionType = 'CLOSING'
   selectStore()
   void open('publish')
 }
@@ -163,7 +167,7 @@ onMounted(load)
   <div class="planning-view">
     <header class="page-heading">
       <h1>检查模板与计划</h1>
-      <p>设置闭店检查项目，按门店营业日和班次下发任务。</p>
+      <p>配置检查模板，按门店营业日和班次下发开店、闭店检查。</p>
     </header>
 
     <p v-if="feedback" class="notice" role="status">{{ feedback }}</p>
@@ -205,10 +209,11 @@ onMounted(load)
         <p v-if="!eligibleStores.length" class="panel-hint">请先在「门店与账号」配置至少一个门店班次。</p>
         <div v-if="workspace.plans.length" class="table-wrap" role="region" aria-label="计划列表" tabindex="0">
           <table>
-            <thead><tr><th scope="col">模板名称</th><th scope="col">门店与班次</th><th scope="col">营业日期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">模板名称</th><th scope="col">检查类型</th><th scope="col">门店与班次</th><th scope="col">营业日期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="plan in workspace.plans" :key="plan.id">
                 <th scope="row">{{ plan.title }}</th>
+                <td>{{ inspectionTypeName(plan.inspectionType) }}</td>
                 <td>{{ storeName(plan.storeId) }} · {{ shiftName(plan.shiftId) }}</td>
                 <td>
                   <div>{{ plan.startsOn }} 起</div>
@@ -261,6 +266,11 @@ onMounted(load)
             <button class="btn add-item" type="button" :disabled="items.length >= MAX_ITEMS" @click="addItem">添加检查项</button>
           </template>
           <template v-else-if="editor === 'publish'">
+            <label for="plan-type">检查类型</label>
+            <select id="plan-type" v-model="planFields.inspectionType" aria-describedby="plan-deadline">
+              <option value="CLOSING">闭店检查</option>
+              <option value="OPENING">开店检查</option>
+            </select>
             <label for="plan-template">检查模板</label>
             <select id="plan-template" v-model="planFields.templateId" required>
               <option v-for="template in workspace?.templates" :key="template.id" :value="template.id">{{ template.title }} · 第 {{ template.version }} 版</option>
@@ -273,11 +283,12 @@ onMounted(load)
             <select id="plan-shift" v-model="planFields.shiftId" required>
               <option v-for="shift in availableShifts" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
             </select>
+            <p id="plan-deadline" class="field-hint">{{ inspectionTypeName(planFields.inspectionType) }}以班次{{ planFields.inspectionType === 'OPENING' ? '开始' : '结束' }}时间为截止。</p>
             <label for="plan-start">开始营业日</label>
             <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
           </template>
           <template v-else-if="planToEdit">
-            <p class="plan-context">{{ planToEdit.title }} · {{ storeName(planToEdit.storeId) }} · {{ shiftName(planToEdit.shiftId) }}</p>
+            <p class="plan-context">{{ planToEdit.title }} · {{ inspectionTypeName(planToEdit.inspectionType) }} · {{ storeName(planToEdit.storeId) }} · {{ shiftName(planToEdit.shiftId) }}</p>
             <p v-if="editor === 'version'" class="field-hint">切换至第 {{ latestPlanTemplate?.version }} 版后，从下一营业日开始的新任务采用此版本。尚未开始的计划从计划开始日采用新版本。</p>
             <p v-else class="field-hint">从下一营业日起停止下发任务。尚未开始的计划从计划开始日停用。门店可以继续处理已下发的任务。</p>
           </template>

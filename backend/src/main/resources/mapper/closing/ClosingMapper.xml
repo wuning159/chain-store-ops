@@ -11,7 +11,7 @@
         SELECT s.organization_id FROM closing_plans p JOIN stores s ON s.id = p.store_id WHERE p.id = #{id}
     </select>
     <select id="plan" resultType="cn.chainstore.ops.closing.ClosingMapper$Plan">
-        SELECT p.store_id, p.shift_id, p.ends_before,
+        SELECT p.store_id, p.shift_id, p.ends_before, p.inspection_type,
                GREATEST(p.starts_on, (SELECT max(i.business_date) + 1 FROM inspections i WHERE i.plan_id = p.id)) AS next_date
         FROM closing_plans p WHERE p.id = #{id}
     </select>
@@ -29,9 +29,11 @@
     </insert>
     <insert id="generateInspection">
         WITH generated AS (
-            INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name, template_version, due_at)
+            INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name,
+                                     template_version, due_at, inspection_type)
             SELECT #{id}, p.id, p.store_id, p.shift_id, #{businessDate},
-                   COALESCE(r.title, p.title), s.name, COALESCE(r.template_version, p.template_version), #{dueAt}
+                   COALESCE(r.title, p.title), s.name, COALESCE(r.template_version, p.template_version), #{dueAt},
+                   p.inspection_type
             FROM closing_plans p JOIN store_shifts s ON s.id = p.shift_id
             LEFT JOIN LATERAL (
                 SELECT title, template_version FROM closing_plan_revisions
@@ -55,7 +57,7 @@
 
     <sql id="inspectionQuery">
         SELECT i.id, i.store_id, s.name AS store_name, i.shift_id, i.shift_name, i.title,
-               i.business_date, i.due_at, i.submitted_at
+               i.business_date, i.inspection_type, i.due_at, i.submitted_at
         FROM inspections i JOIN stores s ON s.id = i.store_id
     </sql>
     <select id="inspections" resultType="cn.chainstore.ops.closing.ClosingMapper$Check">

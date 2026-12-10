@@ -58,8 +58,12 @@ class ClosingGeneration implements ApplicationRunner {
             var today = identity.businessDate(store, clock.instant());
             for (LocalDate date = plan.nextDate(); !date.isAfter(today)
                     && (plan.endsBefore() == null || date.isBefore(plan.endsBefore())); date = date.plusDays(1)) {
+                var dueAt = switch (plan.inspectionType()) {
+                    case OPENING -> identity.shiftStartAt(store, date, shift);
+                    case CLOSING -> identity.dueAt(store, date, shift);
+                };
                 // 唯一键使多个实例重复派单时复用同一营业日的检查。
-                mapper.generateInspection(UUID.randomUUID().toString(), planId, date, identity.dueAt(store, date, shift));
+                mapper.generateInspection(UUID.randomUUID().toString(), planId, date, dueAt);
             }
         });
     }

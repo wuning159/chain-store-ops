@@ -13,6 +13,7 @@ final class ClosingApi {
     private static final int MAX_NOTE_LENGTH = 2000;
 
     enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN }
+    enum InspectionType { OPENING, CLOSING }
     enum InspectionStatus { PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum Result { PASS, FAIL }
@@ -28,15 +29,17 @@ final class ClosingApi {
                      List<IssueSummary> issues) {}
 
     record InspectionSummary(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
-                             String title, OffsetDateTime dueAt, InspectionStatus status, OffsetDateTime submittedAt,
-                             List<Action> allowedActions) {}
+                             String title, InspectionType inspectionType, OffsetDateTime dueAt,
+                             InspectionStatus status, OffsetDateTime submittedAt, List<Action> allowedActions) {}
 
     record InspectionDetail(String id, String storeId, String storeName, LocalDate businessDate, String shiftName,
-                            String title, OffsetDateTime dueAt, InspectionStatus status, OffsetDateTime submittedAt,
-                            List<Action> allowedActions, List<InspectionItem> items) {
+                            String title, InspectionType inspectionType, OffsetDateTime dueAt,
+                            InspectionStatus status, OffsetDateTime submittedAt, List<Action> allowedActions,
+                            List<InspectionItem> items) {
         InspectionDetail(InspectionSummary summary, List<InspectionItem> items) {
             this(summary.id(), summary.storeId(), summary.storeName(), summary.businessDate(), summary.shiftName(),
-                summary.title(), summary.dueAt(), summary.status(), summary.submittedAt(), summary.allowedActions(), items);
+                summary.title(), summary.inspectionType(), summary.dueAt(), summary.status(), summary.submittedAt(),
+                summary.allowedActions(), items);
         }
     }
 

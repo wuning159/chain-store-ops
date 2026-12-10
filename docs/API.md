@@ -1,6 +1,6 @@
-# 首条闭店流程的前后端接口
+# 门店运营接口
 
-本轮用演示门店、班次和账户数据，验证「提交闭店检查 → 当班整改或跨班交接 → 店长退回或通过 → 总部追溯」。双方以本文为联调依据。字段、状态或路径需要调整时，先在两个开发聊天中沟通，由联调方同步此文档。
+开店和闭店检查共用模板、派单、填报和异常处理接口。发现异常后，可当班整改或交给下一班，店长复核，总部按营业日追溯。前后端按本文同步字段、状态与路径。
 
 ## 门店与用户管理
 
@@ -27,13 +27,13 @@
 | `GET /api/planning` | `{stores,shifts,templates,plans}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name` |
 | `POST /api/planning/templates` | `{title,items}`，创建模板和版本 1 |
 | `PUT /api/planning/templates/{id}` | `{title,items,expectedVersion}`，发布新版本，编辑基线过期返回 `409` |
-| `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn}`，发布每日计划，日期不得早于门店当前营业日 |
+| `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn,inspectionType}`，发布每日计划，日期不得早于门店当前营业日 |
 | `PUT /api/planning/plans/{id}/version` | `{templateVersion}`，为同一模板安排下一营业日生效的版本 |
 | `POST /api/planning/plans/{id}/stop` | 停止后续营业日下发，保留已下发任务 |
 
-模板列表提供最新 `version`、`title` 和 `items`。检查项字段为 `title`、`area`、`createsIssue` 和 `requiresPhotoOnFailure`。计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn` 和 `endsBefore`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
+模板列表提供最新 `version`、`title` 和 `items`。检查项字段为 `title`、`area`、`createsIssue` 和 `requiresPhotoOnFailure`。计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn`、`endsBefore` 和 `inspectionType`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
 
-写入成功返回 `204`。同一模板在同一门店班次的生效日期重叠时返回 `409`。
+`inspectionType` 为 `OPENING`（开店）或 `CLOSING`（闭店）。创建计划时省略该字段则按闭店计划处理。写入成功返回 `204`。同一模板、门店、班次和检查类型的生效日期重叠时返回 `409`。
 
 ## 公共约定
 
@@ -54,11 +54,10 @@
 
 演示账号由后端演示配置加载，账号名为 `hq`、`manager`、`night`、`morning`。演示密码从本地环境变量读取。
 
-## 闭店检查与附件
+## 检查任务与附件
 
-检查列表项 `InspectionSummary`：
-`{id, storeId, storeName, businessDate, shiftName, title, dueAt, status, submittedAt, allowedActions}`。
-检查状态为 `PENDING`、`OVERDUE` 或 `SUBMITTED`。有 `SUBMIT` 时可以填报。
+检查列表项 `InspectionSummary` 包含 `{id, storeId, storeName, businessDate, shiftName, title, dueAt, status, submittedAt, allowedActions, inspectionType}`。
+开店检查截止于执行班次开始时，闭店检查截止于班次结束时。两者均按门店时区和营业日计算。检查状态为 `PENDING`、`OVERDUE` 或 `SUBMITTED`。有 `SUBMIT` 时可以填报。
 
 | 接口 | 请求与响应 |
 | --- | --- |

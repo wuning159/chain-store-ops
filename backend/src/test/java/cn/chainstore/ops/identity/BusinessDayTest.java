@@ -35,4 +35,13 @@ class BusinessDayTest {
         assertEquals(OffsetDateTime.parse("2026-12-10T00:30:00+08:00"), service.dueAt(store, businessDate, night));
         assertEquals(OffsetDateTime.parse("2026-12-10T04:00:00+08:00"), service.dueAt(store, businessDate, preCutoff));
     }
+
+    @Test
+    void openingDeadlineFollowsShiftStartWithinBusinessDay() {
+        LocalDate businessDate = LocalDate.of(2026, 12, 9);
+        Shift cutoff = new Shift("cutoff", store.id(), "早班", LocalTime.of(6, 0), LocalTime.of(14, 0));
+        Shift preCutoff = new Shift("pre-cutoff", store.id(), "凌晨班", LocalTime.of(5, 30), LocalTime.of(13, 30));
+        assertEquals(OffsetDateTime.parse("2026-12-09T06:00:00+08:00"), service.shiftStartAt(store, businessDate, cutoff));
+        assertEquals(OffsetDateTime.parse("2026-12-10T05:30:00+08:00"), service.shiftStartAt(store, businessDate, preCutoff));
+    }
 }

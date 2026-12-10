@@ -102,6 +102,7 @@ class ClosingWorkflowTest {
         var workspace = read(night, "/api/workspace");
         assertThat(workspace.path("businessDate").asText()).isEqualTo("2026-06-10");
         var check = workspace.path("inspections").get(0);
+        assertThat(check.path("inspectionType").asText()).isEqualTo("CLOSING");
         assertThat(texts(check.path("allowedActions"))).containsExactly("SUBMIT");
         String checkPath = "/api/inspections/" + check.path("id").asText();
         var items = read(night, checkPath).path("items");
@@ -328,6 +329,7 @@ class ClosingWorkflowTest {
         write(hq, plansPath, newPlan, 409);
         var plan = read(hq, planningPath).path("plans").valueStream()
             .filter(row -> templateId.equals(row.path("templateId").asText())).findFirst().orElseThrow();
+        assertThat(plan.path("inspectionType").asText()).isEqualTo("CLOSING");
         String planPath = plansPath + "/" + plan.path("id").asText();
         var firstCheck = onlyInspection(staff, "2026-06-11");
         String firstCheckPath = "/api/inspections/" + firstCheck.path("id").asText();
@@ -340,6 +342,7 @@ class ClosingWorkflowTest {
         assertThat(firstDetail.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
         write(staff, firstCheckPath + "/submit", Map.of("items", List.of(Map.of(
             "itemId", firstDetail.path("items").get(0).path("id").asText(), "result", "PASS"))), 200);
+        verifyOpeningCheck(hq, manager, staff, storeId, shiftId, templateId);
 
         var secondItem = Map.of("title", "清洁并拍照确认操作台", "area", "备餐区", "createsIssue", true,
             "requiresPhotoOnFailure", true);
@@ -394,6 +397,56 @@ class ClosingWorkflowTest {
         return inspections.get(0);
     }
 
+    private void verifyOpeningCheck(Client hq, Client otherStoreManager, Client staff,
+                                    String storeId, String shiftId, String templateId) throws Exception {
+        String date = "2026-06-11";
+        var openingPlan = Map.of("storeId", storeId, "shiftId", shiftId, "templateId", templateId,
+            "templateVersion", 1, "startsOn", date, "inspectionType", "OPENING");
+        write(hq, "/api/planning/plans", openingPlan, 204);
+        write(hq, "/api/planning/plans", openingPlan, 409);
+        generation.generate();
+
+        var checks = read(staff, "/api/workspace?businessDate=" + date).path("inspections").valueStream().toList();
+        assertThat(checks).extracting(check -> check.path("inspectionType").asText())
+            .containsExactlyInAnyOrder("OPENING", "CLOSING");
+        var opening = checks.stream().filter(check -> "OPENING".equals(check.path("inspectionType").asText()))
+            .findFirst().orElseThrow();
+        assertThat(opening.path("businessDate").asText()).isEqualTo(date);
+        assertThat(OffsetDateTime.parse(opening.path("dueAt").asText()).toInstant())
+            .isEqualTo(Instant.parse("2026-06-10T23:00:00Z"));
+        assertThat(opening.path("status").asText()).isEqualTo("OVERDUE");
+        String openingPath = "/api/inspections/" + opening.path("id").asText();
+        mvc.perform(get(openingPath).session(otherStoreManager.session())).andExpect(status().isNotFound());
+        var detail = read(staff, openingPath);
+        assertThat(detail.path("inspectionType").asText()).isEqualTo("OPENING");
+        var result = write(staff, openingPath + "/submit", Map.of("items", List.of(Map.of(
+            "itemId", detail.path("items").get(0).path("id").asText(), "result", "FAIL", "note", "操作台需要清洁"))), 200);
+        assertThat(result.path("inspectionType").asText()).isEqualTo("OPENING");
+        assertThat(result.path("status").asText()).isEqualTo("SUBMITTED");
+
+        var issueId = result.path("items").get(0).path("issueId").asText();
+        assertThat(issueId).isNotBlank();
+        String issuePath = "/api/issues/" + issueId;
+        var attempt = write(staff, issuePath + "/attempts",
+            Map.of("note", "已清洁操作台", "attachmentId", attachment(staff.username(), storeId)), 200);
+        var reviewPath = issuePath + "/attempts/" + attempt.path("attempts").get(0).path("id").asText() + "/review";
+        write(otherStoreManager, reviewPath, Map.of("decision", "APPROVE"), 404);
+        jdbc.update("""
+            INSERT INTO accounts (id, organization_id, username, display_name, role, store_id, password_hash)
+            VALUES ('south-manager', 'org-demo', 'south-manager', '南街店长', 'MANAGER', ?, ?)
+            """, storeId, passwords.encode(PASSWORD));
+        var closed = write(login("south-manager"), reviewPath, Map.of("decision", "APPROVE"), 200);
+        assertThat(closed.path("status").asText()).isEqualTo("CLOSED");
+        assertThat(closed.path("inspection").path("id").asText()).isEqualTo(opening.path("id").asText());
+        assertThat(read(hq, issuePath).path("timeline").valueStream().map(event -> event.path("type").asText()).toList())
+            .containsExactly("CREATED", "FIX_SUBMITTED", "CLOSED");
+
+        var planId = read(hq, "/api/planning").path("plans").valueStream()
+            .filter(row -> storeId.equals(row.path("storeId").asText()) && "OPENING".equals(row.path("inspectionType").asText()))
+            .findFirst().orElseThrow().path("id").asText();
+        write(hq, "/api/planning/plans/" + planId + "/stop", Map.of(), 204);
+    }
+
     private void seedOtherStaff() {
         jdbc.update("INSERT INTO stores VALUES ('other', 'org-demo', '另一家店', 'Asia/Shanghai', '06:00')");
         var hash = passwords.encode(PASSWORD);
@@ -405,11 +458,15 @@ class ClosingWorkflowTest {
 
     // 业务集成测试用真实附件元数据执行绑定，真实 S3 字节读写可单独验证。
     private String attachment(String uploader) {
+        return attachment(uploader, "north-street");
+    }
+
+    private String attachment(String uploader, String storeId) {
         var id = UUID.randomUUID().toString();
         jdbc.update("""
             INSERT INTO attachments (id, store_id, uploader_id, object_key, file_name, content_type, byte_size)
-            VALUES (?, 'north-street', ?, ?, '证据.png', 'image/png', 64)
-            """, id, uploader, "photos/" + id);
+            VALUES (?, ?, ?, ?, '证据.png', 'image/png', 64)
+            """, id, storeId, uploader, "photos/" + id);
         return id;
     }
 

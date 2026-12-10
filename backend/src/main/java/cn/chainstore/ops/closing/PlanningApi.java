@@ -1,5 +1,6 @@
 package cn.chainstore.ops.closing;
 
+import cn.chainstore.ops.closing.ClosingApi.InspectionType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -23,7 +24,7 @@ final class PlanningApi {
     record ShiftOption(String id, String storeId, String name) {}
     record TemplateView(String id, String title, int version, List<TemplateItem> items) {}
     record PlanView(String id, String storeId, String shiftId, String templateId, String title, int version,
-                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore) {}
+                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType) {}
 
     record TemplateItem(@NotBlank(message = "请输入检查项名称") @Size(max = MAX_TEXT) String title,
                         @NotBlank(message = "请输入检查区域") @Size(max = MAX_TEXT) String area,
@@ -39,7 +40,14 @@ final class PlanningApi {
                      @NotNull(message = "请选择模板版本") @Positive Integer templateVersion,
                      @NotBlank(message = "请选择门店") @Size(max = MAX_ID) String storeId,
                      @NotBlank(message = "请选择执行班次") @Size(max = MAX_ID) String shiftId,
-                     @NotNull(message = "请选择开始营业日") LocalDate startsOn) {}
+                     @NotNull(message = "请选择开始营业日") LocalDate startsOn,
+                     InspectionType inspectionType) {
+        PlanInput {
+            if (inspectionType == null) {
+                inspectionType = InspectionType.CLOSING;
+            }
+        }
+    }
 
     record VersionInput(@NotNull(message = "请选择模板版本") @Positive Integer templateVersion) {}
 }

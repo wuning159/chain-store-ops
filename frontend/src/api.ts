@@ -1,4 +1,5 @@
 export type Role = 'HQ' | 'MANAGER' | 'STAFF'
+export type InspectionType = 'OPENING' | 'CLOSING'
 export type InspectionStatus = 'PENDING' | 'OVERDUE' | 'SUBMITTED'
 export type InspectionResult = 'PASS' | 'FAIL'
 export type IssueStatus = 'IN_PROGRESS' | 'AWAITING_ACCEPTANCE' | 'AWAITING_REVIEW' | 'CLOSED'
@@ -33,7 +34,14 @@ export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; us
 export interface ChecklistItem { title: string; area: string; createsIssue: boolean; requiresPhotoOnFailure: boolean }
 export interface ChecklistFields { title: string; items: ChecklistItem[] }
 export interface ChecklistTemplate extends ChecklistFields { id: string; version: number }
-export interface PlanFields { templateId: string; templateVersion: number; storeId: string; shiftId: string; startsOn: string }
+export interface PlanFields {
+  templateId: string
+  templateVersion: number
+  storeId: string
+  shiftId: string
+  startsOn: string
+  inspectionType: InspectionType
+}
 export interface ChecklistPlan extends Omit<PlanFields, 'templateId' | 'templateVersion'> {
   id: string
   templateId: string | null
@@ -56,6 +64,7 @@ export interface InspectionSummary {
   businessDate: string
   shiftName: string
   title: string
+  inspectionType: InspectionType
   dueAt: string
   status: InspectionStatus
   submittedAt: string | null

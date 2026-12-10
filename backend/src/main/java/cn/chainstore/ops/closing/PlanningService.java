@@ -73,7 +73,7 @@ class PlanningService {
         }
         var version = requireVersion(actor, input.templateId(), input.templateVersion());
         if (mapper.hasOverlap(input)) {
-            throw conflict("该门店班次已有此模板的计划，请先停用原计划或调整开始日期");
+            throw conflict("该门店班次已有此模板的同类型计划，请先停用原计划或调整开始日期");
         }
         String id = UUID.randomUUID().toString();
         mapper.createPlan(id, input, version.title());

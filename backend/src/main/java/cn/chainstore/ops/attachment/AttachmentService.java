@@ -48,7 +48,7 @@ public class AttachmentService {
         identities.requireCurrentBusinessActor(actor);
         identities.requireStore(actor, storeId);
         if (actor.role() != Role.STAFF) {
-            throw ApiException.forbidden("只有店员可以上传闭店照片");
+            throw ApiException.forbidden("只有店员可以上传检查和整改照片");
         }
         if (file.isEmpty() || file.getSize() > MAX_BYTES) {
             throw ApiException.badRequest("请选择一张不超过 10 MiB 的照片");

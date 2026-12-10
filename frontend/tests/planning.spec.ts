@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { PlanningWorkspace } from '../src/api'
+import type { InspectionDetail, PlanningWorkspace } from '../src/api'
 
 const hq = { id: 'hq', displayName: '总部运营', username: 'hq', role: 'HQ' }
 const csrf = { token: 'test-csrf', headerName: 'X-CSRF-TOKEN' }
@@ -38,10 +38,12 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
         expect(method).toBe('POST')
         expect(request.postDataJSON()).toEqual({
           templateId: 'closing', templateVersion: 1, storeId: 'south', shiftId: 'south-night', startsOn: businessDate,
+          inspectionType: 'CLOSING',
         })
         planning.plans.push({
           id: 'south-closing', templateId: 'closing', title: '门店闭店', version: 1, storeId: 'south',
           shiftId: 'south-night', startsOn: businessDate, revisionStartsOn: businessDate, endsBefore: null,
+          inspectionType: 'CLOSING',
         })
         break
       case '/api/planning/templates/closing':
@@ -85,6 +87,7 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
 
   const plan = page.getByRole('region', { name: '计划列表' }).getByRole('row', { name: /门店闭店/ })
   await expect(plan).toContainText('执行中')
+  await expect(plan.getByRole('cell', { name: '闭店检查', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '编辑模板 门店闭店' }).click()
   await dialog.getByLabel('检查内容').fill('记录冷柜温度')
   await dialog.getByRole('button', { name: '保存模板' }).click()
@@ -99,6 +102,87 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
   await expect(plan).toContainText('待停用')
   await expect(plan).toContainText(tomorrow + ' 起停止下发')
   await expect(plan).toContainText('第 1 版')
+})
+
+test('同一张模板可发布开店计划，店员从当班待办提交开店检查', async ({ page }) => {
+  const store = { id: 'south', name: '南街店', businessDate }
+  const template = {
+    id: 'daily', title: '门店每日检查', version: 1,
+    items: [{ title: '检查营业区域', area: '前厅', createsIssue: true, requiresPhotoOnFailure: false }],
+  }
+  const planning: PlanningWorkspace = {
+    stores: [store], shifts: [{ id: 'day', storeId: store.id, name: '营业班' }], templates: [template],
+    plans: [{
+      id: 'closing', templateId: template.id, title: template.title, version: 1, storeId: store.id, shiftId: 'day',
+      startsOn: businessDate, revisionStartsOn: businessDate, endsBefore: null, inspectionType: 'CLOSING',
+    }],
+  }
+  const opening: InspectionDetail = {
+    id: 'opening-check', storeId: store.id, storeName: store.name, businessDate, shiftName: '营业班',
+    title: template.title, inspectionType: 'OPENING', dueAt: `${businessDate}T08:00:00+08:00`,
+    status: 'PENDING', submittedAt: null, allowedActions: [],
+    items: [{ ...template.items[0]!, id: 'entrance', result: null, note: null, attachmentId: null, issueId: null }],
+  }
+  const closing = { ...opening, id: 'closing-check', inspectionType: 'CLOSING' }
+  let account = hq
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const reply = (json: object) => route.fulfill({ json })
+    if (path === '/api/csrf') return reply(csrf)
+    if (path === '/api/session') return reply(account)
+    if (path === '/api/planning') return reply(planning)
+    if (path === '/api/workspace') {
+      const released = planning.plans.length === 2
+      return reply({ ...workspace, stores: [store], inspections: released ? [opening, closing] : [closing] })
+    }
+    if (path === '/api/inspections/opening-check') return reply(opening)
+    expect(request.headers()['x-csrf-token']).toBe(csrf.token)
+    if (path === '/api/planning/plans') {
+      expect(request.method()).toBe('POST')
+      expect(request.postDataJSON()).toEqual({
+        templateId: template.id, templateVersion: 1, storeId: store.id, shiftId: 'day', startsOn: businessDate,
+        inspectionType: 'OPENING',
+      })
+      planning.plans.push({ ...planning.plans[0]!, id: 'opening', inspectionType: 'OPENING' })
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/api/inspections/opening-check/submit') {
+      expect(request.method()).toBe('POST')
+      expect(request.postDataJSON()).toEqual({
+        items: [{ itemId: 'entrance', result: 'PASS', note: null, attachmentId: null }],
+      })
+      Object.assign(opening.items[0]!, { result: 'PASS' })
+      Object.assign(opening, { status: 'SUBMITTED', submittedAt: opening.dueAt, allowedActions: [] })
+      return reply(opening)
+    }
+    throw new Error('Unexpected API request ' + path)
+  })
+
+  await page.goto('/planning')
+  await page.getByRole('button', { name: '发布计划' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('检查类型')).toHaveValue('CLOSING')
+  await dialog.getByLabel('检查类型').selectOption('OPENING')
+  await expect(dialog.getByText('开店检查以班次开始时间为截止。')).toBeVisible()
+  await dialog.getByRole('button', { name: '确认' }).click()
+  const plans = page.getByRole('region', { name: '计划列表' })
+  await expect(plans.getByRole('cell', { name: '开店检查', exact: true })).toBeVisible()
+  await expect(plans.getByRole('cell', { name: '闭店检查', exact: true })).toBeVisible()
+
+  await page.getByRole('link', { name: '巡班工作台' }).click()
+  await expect(page.getByRole('columnheader', { name: '检查任务' })).toBeVisible()
+  await expect(page.getByText('开店检查 · 营业班', { exact: false })).toBeVisible()
+  await expect(page.getByText('闭店检查 · 营业班', { exact: false })).toBeVisible()
+
+  account = { id: 'staff', displayName: '当班员工', username: 'staff', role: 'STAFF' }
+  opening.allowedActions = ['SUBMIT']
+  await page.reload()
+  await page.getByRole('link', { name: '开始开店检查' }).click()
+  await expect(page.getByText(`开店检查 · 南街店 · ${businessDate} · 营业班`)).toBeVisible()
+  await page.getByRole('radio', { name: '正常' }).check()
+  await page.getByRole('button', { name: '提交开店检查' }).click()
+  await expect(page.getByText('已提交', { exact: true })).toBeVisible()
 })
 
 test('店员直接访问检查计划时只看到权限提示', async ({ page }) => {

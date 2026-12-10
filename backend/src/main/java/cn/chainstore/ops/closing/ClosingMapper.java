@@ -10,10 +10,10 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ClosingMapper {
-    record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore) {}
+    record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore, InspectionType inspectionType) {}
     record PlanTarget(String id, String organizationId) {}
     record Check(String id, String storeId, String storeName, String shiftId, String shiftName, String title,
-                 LocalDate businessDate, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
+                 LocalDate businessDate, InspectionType inspectionType, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
     record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
                  String storeName, LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
                  String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,

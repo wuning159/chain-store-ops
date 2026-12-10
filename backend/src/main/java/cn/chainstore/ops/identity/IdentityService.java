@@ -97,9 +97,17 @@ public class IdentityService {
     }
 
     public OffsetDateTime dueAt(Store store, LocalDate businessDate, Shift shift) {
-        LocalDate startsOn = shift.startsAt().isBefore(store.businessDayStart())
-                ? businessDate.plusDays(1) : businessDate;
+        LocalDate startsOn = shiftStartDate(store, businessDate, shift);
         LocalDate endsOn = shift.endsAt().isAfter(shift.startsAt()) ? startsOn : startsOn.plusDays(1);
         return endsOn.atTime(shift.endsAt()).atZone(ZoneId.of(store.zoneId())).toOffsetDateTime();
+    }
+
+    public OffsetDateTime shiftStartAt(Store store, LocalDate businessDate, Shift shift) {
+        return shiftStartDate(store, businessDate, shift).atTime(shift.startsAt())
+                .atZone(ZoneId.of(store.zoneId())).toOffsetDateTime();
+    }
+
+    private static LocalDate shiftStartDate(Store store, LocalDate businessDate, Shift shift) {
+        return shift.startsAt().isBefore(store.businessDayStart()) ? businessDate.plusDays(1) : businessDate;
     }
 }

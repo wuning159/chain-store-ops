@@ -257,7 +257,7 @@ class ClosingService {
         }
         var actions = eligible && check.submittedAt() == null ? List.of(Action.SUBMIT) : List.<Action>of();
         return new InspectionSummary(check.id(), check.storeId(), check.storeName(), check.businessDate(), check.shiftName(),
-            check.title(), check.dueAt(), status, check.submittedAt(), actions);
+            check.title(), check.inspectionType(), check.dueAt(), status, check.submittedAt(), actions);
     }
 
     private Issue requireIssue(Account actor, String id) {

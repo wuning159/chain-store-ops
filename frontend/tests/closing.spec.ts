@@ -30,7 +30,7 @@ test('同一张异常单完成交接、退回、补改、关单与总部追溯',
   let issue: IssueDetail | null = null
   const inspection: InspectionDetail = {
     id: 'check-1', storeId: store.id, storeName: store.name, businessDate, shiftName: '晚班',
-    title: '北街店闭店标准检查', dueAt: at, status: 'PENDING', submittedAt: null, allowedActions: [],
+    title: '北街店闭店标准检查', inspectionType: 'CLOSING', dueAt: at, status: 'PENDING', submittedAt: null, allowedActions: [],
     items: [{
       id: 'mat', title: '后门门垫固定', area: '后门通道', createsIssue: true, requiresPhotoOnFailure: true,
       result: null, note: null, issueId: null, attachmentId: null,
@@ -211,7 +211,7 @@ test('同一张异常单完成交接、退回、补改、关单与总部追溯',
   await page.setViewportSize({ width: 1280, height: 900 })
   await login(page, 'hq')
   await page.getByLabel('营业日').fill('2026-12-07')
-  await expect(page.getByText('暂无闭店检查', { exact: true })).toBeVisible()
+  await expect(page.getByText('暂无检查任务', { exact: true })).toBeVisible()
   await page.getByLabel('营业日').fill(businessDate)
   await expect(page.getByRole('link', { name: /YC-0042/ })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('hq-workspace.png'), fullPage: true })

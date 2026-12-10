@@ -64,7 +64,7 @@ interface PlanningMapper {
 
     String PLAN_VIEW = """
         SELECT p.id, p.store_id, p.shift_id, p.template_id, COALESCE(r.title, p.title) AS title,
-            COALESCE(r.template_version, p.template_version) AS version, p.starts_on,
+            COALESCE(r.template_version, p.template_version) AS version, p.starts_on, p.inspection_type,
             COALESCE(r.effective_on, p.starts_on) AS revision_starts_on, p.ends_before
         FROM closing_plans p JOIN stores s ON s.id = p.store_id
         LEFT JOIN LATERAL (
@@ -84,14 +84,15 @@ interface PlanningMapper {
     @Select("""
         SELECT EXISTS (SELECT 1 FROM closing_plans
             WHERE store_id = #{input.storeId} AND shift_id = #{input.shiftId} AND template_id = #{input.templateId}
+              AND inspection_type = #{input.inspectionType}
               AND (ends_before IS NULL OR (ends_before > starts_on AND ends_before > #{input.startsOn})))
         """)
     boolean hasOverlap(@Param("input") PlanInput input);
 
     @Insert("""
-        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, template_id)
+        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, template_id, inspection_type)
         VALUES (#{id}, #{input.storeId}, #{input.shiftId}, #{title}, #{input.templateVersion},
-                #{input.startsOn}, #{input.templateId})
+                #{input.startsOn}, #{input.templateId}, #{input.inspectionType})
         """)
     void createPlan(@Param("id") String id, @Param("input") PlanInput input, @Param("title") String title);
 

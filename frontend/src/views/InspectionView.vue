@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type InspectionDetail } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
-import { formatDateTime, inspectionStatus } from '../presentation'
+import { formatDateTime, inspectionStatus, inspectionTypeName } from '../presentation'
 
 type DraftItem = InspectionDetail['items'][number] & { uploading: boolean }
 
@@ -103,7 +103,7 @@ onMounted(refresh)
   <section class="inspection-view">
     <RouterLink class="btn back-link" to="/">← 返回工作台</RouterLink>
 
-    <p v-if="reading && !inspection" class="empty" role="status">正在读取闭店检查…</p>
+    <p v-if="reading && !inspection" class="empty" role="status">正在读取检查单…</p>
     <div v-if="refreshError" class="notice error" role="alert">
       <p>{{ refreshError }}</p>
       <button type="button" class="btn" :disabled="reading || submitting || uploading" @click="refresh">重新读取</button>
@@ -112,7 +112,7 @@ onMounted(refresh)
     <template v-if="inspection">
       <header class="page-heading inspection-heading">
         <div>
-          <p class="eyebrow">{{ inspection.storeName }} · {{ inspection.businessDate }} · {{ inspection.shiftName }}</p>
+          <p class="eyebrow">{{ inspectionTypeName(inspection.inspectionType) }} · {{ inspection.storeName }} · {{ inspection.businessDate }} · {{ inspection.shiftName }}</p>
           <h1>{{ inspection.title }}</h1>
           <p v-if="inspection.submittedAt" class="inspection-time">提交于 {{ formatDateTime(inspection.submittedAt) }}</p>
           <p v-else class="inspection-time">应交时间 {{ formatDateTime(inspection.dueAt) }}</p>
@@ -206,7 +206,7 @@ onMounted(refresh)
             <button type="button" class="btn" :disabled="reading || submitting || uploading" @click="refresh">重新读取</button>
           </div>
           <button type="submit" class="btn primary" :disabled="reading || submitting || uploading">
-            {{ submitting ? '正在提交…' : uploading ? '等待照片上传…' : '提交闭店检查' }}
+            {{ submitting ? '正在提交…' : uploading ? '等待照片上传…' : `提交${inspectionTypeName(inspection.inspectionType)}` }}
           </button>
         </div>
       </form>

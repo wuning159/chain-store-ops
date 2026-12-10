@@ -1,4 +1,4 @@
-import type { InspectionStatus, IssueSummary } from './api'
+import type { InspectionStatus, InspectionType, IssueSummary } from './api'
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -7,6 +7,10 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
 
 export function formatDateTime(value: string | null | undefined) {
   return value ? dateTime.format(new Date(value)) : '—'
+}
+
+export function inspectionTypeName(type: InspectionType) {
+  return type === 'OPENING' ? '开店检查' : '闭店检查'
 }
 
 export function inspectionStatus(status: InspectionStatus) {

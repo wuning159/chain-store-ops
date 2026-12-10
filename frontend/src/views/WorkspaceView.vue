@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Account, InspectionSummary, IssueSummary, Workspace } from '../api'
-import { formatDateTime, inspectionStatus, issueStatus } from '../presentation'
+import { formatDateTime, inspectionStatus, inspectionTypeName, issueStatus } from '../presentation'
 
 const props = defineProps<{
   account: Account
@@ -77,7 +77,7 @@ function issueAction(issue: IssueSummary) {
 }
 
 function inspectionAction(item: InspectionSummary) {
-  return item.allowedActions.includes('SUBMIT') ? '开始闭店检查' : '查看检查单'
+  return item.allowedActions.includes('SUBMIT') ? `开始${inspectionTypeName(item.inspectionType)}` : '查看检查单'
 }
 
 function issueTone(issue: IssueSummary) {
@@ -95,7 +95,7 @@ const actionableIssues = computed(() => issues.value.filter(issueAction))
 const openIssues = computed(() => issues.value.filter((issue) => issue.status !== 'CLOSED'))
 const mobileSections = computed(() => [
   { title: isManager.value ? '需我复核' : '需要我处理', emptyText: '暂无待办异常', issues: actionableIssues.value },
-  { title: isManager.value ? '闭店检查' : '本班闭店检查', emptyText: '暂无闭店检查任务', inspections: inspections.value },
+  { title: isManager.value ? '检查任务' : '本班检查任务', emptyText: '暂无检查任务', inspections: inspections.value },
   { title: isManager.value ? '门店跟进中' : '异常进展', emptyText: '暂无跟进中的异常', issues: openIssues.value.filter((issue) => !issueAction(issue)) },
   { title: '已关闭异常', emptyText: '暂无已关闭异常', issues: issues.value.filter((issue) => issue.status === 'CLOSED') },
 ])
@@ -164,7 +164,7 @@ function changeDate(event: Event) {
               <thead>
                 <tr>
                   <th scope="col">门店</th>
-                  <th scope="col">闭店检查</th>
+                  <th scope="col">检查任务</th>
                   <th scope="col">异常闭环</th>
                 </tr>
               </thead>
@@ -176,12 +176,12 @@ function changeDate(event: Event) {
                       <li v-for="item in store.inspections" :key="item.id" class="record-line">
                         <div class="record-info">
                           <RouterLink class="record-title" :to="`/inspections/${encodeURIComponent(item.id)}`">{{ item.title }}</RouterLink>
-                          <span class="muted">{{ item.shiftName }} · {{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : `截止 ${formatDateTime(item.dueAt)}` }}</span>
+                          <span class="muted">{{ inspectionTypeName(item.inspectionType) }} · {{ item.shiftName }} · {{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : `截止 ${formatDateTime(item.dueAt)}` }}</span>
                         </div>
                         <span class="badge workspace-badge" :data-tone="inspectionTone(item)">{{ inspectionStatus(item.status) }}</span>
                       </li>
                     </ul>
-                    <span v-else class="muted">暂无闭店检查</span>
+                    <span v-else class="muted">暂无检查任务</span>
                   </td>
                   <td>
                     <ul v-if="store.issues.length" class="table-items">
@@ -241,7 +241,7 @@ function changeDate(event: Event) {
               </div>
               <div class="muted mobile-meta">
                 <span v-if="!singleStoreName">{{ item.storeName }}</span>
-                <span>{{ item.shiftName }}</span>
+                <span>{{ inspectionTypeName(item.inspectionType) }} · {{ item.shiftName }}</span>
                 <span>{{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : `截止 ${formatDateTime(item.dueAt)}` }}</span>
               </div>
               <RouterLink :to="`/inspections/${encodeURIComponent(item.id)}`" class="btn mobile-action" :class="{ primary: item.allowedActions.includes('SUBMIT') }">
