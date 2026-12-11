@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { api, ApiError, messageFor, type Account, type IssueReport, type ReassignmentTarget, type ReportTargets } from '../api'
+import { api, ApiError, createRequestId, messageFor, type Account, type IssueReport, type ReassignmentTarget, type ReportTargets } from '../api'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
 
 const props = defineProps<{ account: Account }>()
@@ -21,16 +21,6 @@ const locked = computed(() => saving.value || !!unconfirmed.value)
 const error = ref('')
 const pageRequest = new AbortController()
 const requestId = createRequestId()
-
-function createRequestId() {
-  if (crypto.randomUUID) return crypto.randomUUID()
-  // 局域网 HTTP 下没有 randomUUID，仍可用浏览器安全随机数生成 v4 UUID。
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
-}
 
 async function loadTargets() {
   error.value = ''

@@ -34,7 +34,7 @@ interface WeeklyReportMapper {
             JOIN issues u ON u.item_id = x.id AND u.store_id = x.store_id
             WHERE x.inspection_id = i.id AND x.store_id = i.store_id
         ) issues ON true
-        WHERE i.business_date BETWEEN #{weekStart} AND #{weekEnd}
+        WHERE i.plan_id IS NOT NULL AND i.business_date BETWEEN #{weekStart} AND #{weekEnd}
         GROUP BY i.store_id, i.business_date
         UNION ALL
         SELECT r.store_id, r.business_date, 0, 0, 0, 0, 0, 0,
@@ -60,7 +60,7 @@ interface WeeklyReportMapper {
         JOIN stores s ON s.id = i.store_id
         JOIN inspection_items x ON x.inspection_id = i.id AND x.store_id = i.store_id
         JOIN issues u ON u.item_id = x.id AND u.store_id = x.store_id
-        WHERE s.organization_id = #{organizationId}
+        WHERE s.organization_id = #{organizationId} AND i.plan_id IS NOT NULL
           AND i.business_date BETWEEN #{weekStart} AND #{weekEnd}
         <if test="storeId != null">AND i.store_id = #{storeId}</if>
         GROUP BY btrim(x.title), btrim(x.area)

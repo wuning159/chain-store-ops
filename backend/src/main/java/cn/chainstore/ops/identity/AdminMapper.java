@@ -27,10 +27,36 @@ interface AdminMapper {
 
     @Select("""
         SELECT id, organization_id, store_id, username, display_name, role, enabled, can_manage,
-               must_change_password, session_version
+               must_change_password, session_version, group_id
         FROM accounts WHERE organization_id = #{organizationId} ORDER BY display_name, id
         """)
     List<Account> users(String organizationId);
+
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM store_groups WHERE organization_id = #{organizationId} AND name = #{name} AND id <> #{id}
+        )
+        """)
+    boolean groupNameTaken(@Param("organizationId") String organizationId, @Param("id") String id, @Param("name") String name);
+
+    @Select("SELECT group_id FROM store_group_members WHERE store_id = #{storeId}")
+    String groupOfStore(String storeId);
+
+    @Insert("INSERT INTO store_groups (id, organization_id, name) VALUES (#{id}, #{organizationId}, #{name})")
+    void insertGroup(@Param("organizationId") String organizationId, @Param("id") String id, @Param("name") String name);
+
+    @Update("UPDATE store_groups SET name = #{name} WHERE organization_id = #{organizationId} AND id = #{id}")
+    void renameGroup(@Param("organizationId") String organizationId, @Param("id") String id, @Param("name") String name);
+
+    @Delete("DELETE FROM store_group_members WHERE group_id = #{id}")
+    void clearGroup(String id);
+
+    @Insert("""
+        INSERT INTO store_group_members (store_id, group_id, organization_id)
+        VALUES (#{storeId}, #{groupId}, #{organizationId})
+        """)
+    void assignStoreGroup(@Param("organizationId") String organizationId, @Param("groupId") String groupId,
+                          @Param("storeId") String storeId);
 
     @Select("""
         SELECT h.id, h.store_id, h.name, h.starts_at, h.ends_at
@@ -60,16 +86,16 @@ interface AdminMapper {
 
     @Insert("""
         INSERT INTO accounts (id, organization_id, store_id, username, display_name, role, password_hash,
-                              can_manage, must_change_password)
+                              can_manage, must_change_password, group_id)
         VALUES (#{user.id}, #{user.organizationId}, #{user.storeId}, #{user.username}, #{user.displayName},
-                #{user.role}, #{passwordHash}, #{user.canManage}, true)
+                #{user.role}, #{passwordHash}, #{user.canManage}, true, #{user.groupId})
         ON CONFLICT (username) DO NOTHING
         """)
     int insertUser(@Param("user") Account user, @Param("passwordHash") String passwordHash);
 
     @Update("""
         UPDATE accounts SET store_id = #{user.storeId}, display_name = #{user.displayName}, role = #{user.role},
-            enabled = #{user.enabled}, can_manage = #{user.canManage},
+            enabled = #{user.enabled}, can_manage = #{user.canManage}, group_id = #{user.groupId},
             session_version = session_version + #{versionChange}
         WHERE id = #{user.id} AND organization_id = #{user.organizationId}
         """)

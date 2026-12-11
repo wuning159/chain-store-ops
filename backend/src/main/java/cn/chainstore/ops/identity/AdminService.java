@@ -37,8 +37,8 @@ class AdminService {
             AdminMapper.ShiftAssignment::accountId, Collectors.mapping(AdminMapper.ShiftAssignment::shiftId, Collectors.toList())));
         var users = admin.users(organizationId).stream().map(user -> new UserView(user.id(), user.username(),
             user.displayName(), user.role(), user.storeId(), assignments.getOrDefault(user.id(), List.of()),
-            user.enabled(), user.canManage())).toList();
-        return new Overview(identity.visibleStores(actor), admin.shifts(organizationId), users);
+            user.enabled(), user.canManage(), user.groupId())).toList();
+        return new Overview(identity.visibleStores(actor), admin.shifts(organizationId), users, identity.visibleGroups(actor));
     }
 
     @Transactional
@@ -57,6 +57,34 @@ class AdminService {
             throw conflict("新营业日切换时间落在巡检轮次内，请先停止该巡检计划");
         }
         mapper.updateById(updated);
+    }
+
+    @Transactional
+    public void saveGroup(Account actor, String id, GroupInput input) {
+        lockForWrite(actor);
+        String groupId = id == null ? newId() : identity.requireGroup(actor, id).id();
+        String name = input.name().strip();
+        if (admin.groupNameTaken(actor.organizationId(), groupId, name)) {
+            throw conflict("片区名称已存在");
+        }
+        if (new HashSet<>(input.storeIds()).size() != input.storeIds().size()) {
+            throw badRequest("片区里的门店不能重复");
+        }
+        for (String storeId : input.storeIds()) {
+            Store store = identity.requireStore(actor, storeId);
+            String existingGroup = admin.groupOfStore(store.id());
+            if (existingGroup != null && !existingGroup.equals(groupId)) {
+                throw conflict("门店已属于其他片区，请先在原片区移出");
+            }
+        }
+        // 归组调整和督导业务共用组织锁，同一时刻只会看到一份完整名单。
+        if (id == null) {
+            admin.insertGroup(actor.organizationId(), groupId, name);
+        } else {
+            admin.renameGroup(actor.organizationId(), groupId, name);
+            admin.clearGroup(groupId);
+        }
+        input.storeIds().forEach(storeId -> admin.assignStoreGroup(actor.organizationId(), groupId, storeId));
     }
 
     @Transactional
@@ -81,9 +109,9 @@ class AdminService {
         String hash = passwords.encode(input.password());
         lockForWrite(actor);
         boolean canManage = Boolean.TRUE.equals(input.canManage());
-        String storeId = validateAssignment(actor, input.role(), input.storeId(), input.shiftIds(), true, canManage);
-        var user = new Account(newId(), actor.organizationId(), storeId, input.username(), input.displayName().strip(),
-            input.role(), true, canManage, true, 0);
+        validateAssignment(actor, input.role(), input.storeId(), input.shiftIds(), true, canManage, input.groupId());
+        Account user = new Account(newId(), actor.organizationId(), input.storeId(), input.username(), input.displayName().strip(),
+            input.role(), true, canManage, true, 0, input.groupId());
         if (admin.insertUser(user, hash) == 0) {
             throw conflict("登录账号已存在");
         }
@@ -95,9 +123,11 @@ class AdminService {
         lockForWrite(actor);
         var before = organizationUser(actor, id);
         boolean enabled = input.enabled();
-        String storeId = validateAssignment(actor, input.role(), input.storeId(), input.shiftIds(), enabled, input.canManage());
+        String storeId = input.storeId();
+        validateAssignment(actor, input.role(), storeId, input.shiftIds(), enabled, input.canManage(), input.groupId());
         boolean roleOrStoreChanged = !Objects.equals(storeId, before.storeId()) || before.role() != input.role();
-        boolean accessChanged = roleOrStoreChanged || before.enabled() != enabled || before.canManage() != input.canManage();
+        boolean accessChanged = roleOrStoreChanged || before.enabled() != enabled || before.canManage() != input.canManage()
+            || !Objects.equals(before.groupId(), input.groupId());
         if (actor.id().equals(id) && accessChanged) {
             throw conflict("请由其他管理员调整当前登录账号的权限");
         }
@@ -114,8 +144,8 @@ class AdminService {
         }
 
         var oldShifts = admin.userShiftIds(id);
-        var after = new Account(id, actor.organizationId(), storeId, before.username(), input.displayName().strip(),
-            input.role(), enabled, input.canManage(), before.mustChangePassword(), before.sessionVersion());
+        Account after = new Account(id, actor.organizationId(), storeId, before.username(), input.displayName().strip(),
+            input.role(), enabled, input.canManage(), before.mustChangePassword(), before.sessionVersion(), input.groupId());
         // 班次外键只保存当前归属，历史业务记录由历史门店关系保留。
         boolean shiftsChanged = roleOrStoreChanged || !new HashSet<>(oldShifts).equals(new HashSet<>(input.shiftIds()));
         if (shiftsChanged) {
@@ -163,13 +193,23 @@ class AdminService {
         return user;
     }
 
-    private String validateAssignment(Account actor, Role role, String storeId, List<String> shiftIds,
-                                      boolean enabled, boolean canManage) {
+    private void validateAssignment(Account actor, Role role, String storeId, List<String> shiftIds,
+                                    boolean enabled, boolean canManage, String groupId) {
+        if (role == Role.SUPERVISOR) {
+            if (storeId != null || !shiftIds.isEmpty() || canManage || groupId == null || groupId.isBlank()) {
+                throw badRequest("督导仅分配片区，无需分配门店、班次或账号管理权限");
+            }
+            identity.requireGroup(actor, groupId);
+            return;
+        }
+        if (groupId != null) {
+            throw badRequest("只有督导账号可以分配片区");
+        }
         if (role == Role.HQ) {
             if (storeId != null || !shiftIds.isEmpty()) {
                 throw badRequest("总部账号无需分配门店与班次");
             }
-            return null;
+            return;
         }
         if (canManage || storeId == null || storeId.isBlank()) {
             throw badRequest("请选择所属门店，管理权限仅可授予总部账号");
@@ -185,7 +225,6 @@ class AdminService {
             throw badRequest("班次不能重复");
         }
         shiftIds.forEach(shiftId -> identity.shift(storeId, shiftId));
-        return storeId;
     }
 
     private void saveAssignments(Account user, List<String> shiftIds) {

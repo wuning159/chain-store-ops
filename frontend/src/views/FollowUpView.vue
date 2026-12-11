@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, messageFor, type FollowUpQueue, type OpenIssueStatus, type Role } from '../api'
-import { formatDateTime, ISSUE_SEVERITY_NAMES, issueStatus, overdueDuration } from '../presentation'
+import { formatDateTime, ISSUE_SEVERITY_NAMES, ISSUE_SOURCE_NAMES, issueStatus, overdueDuration } from '../presentation'
 
 const props = defineProps<{ role: Extract<Role, 'HQ' | 'MANAGER'> }>()
 const route = useRoute()
@@ -148,7 +148,7 @@ onUnmounted(() => activeRequest?.abort())
                 <span class="badge" :data-severity="issue.severity">等级 {{ ISSUE_SEVERITY_NAMES[issue.severity ?? 'NORMAL'] }}</span>
                 <span v-if="issue.overdue" class="badge overdue">逾期 {{ overdueDuration(issue.overdueMinutes) }}</span>
               </div>
-              <p>{{ issue.code }} · {{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }} · {{ issue.storeName }} · 营业日 {{ issue.businessDate }}</p>
+              <p>{{ issue.code }} · {{ ISSUE_SOURCE_NAMES[issue.source] }} · {{ issue.storeName }} · 营业日 {{ issue.businessDate }}</p>
               <p>负责人 {{ issue.assignee.displayName }} · 截止 {{ formatDateTime(issue.dueAt, issue.storeZoneId) }}</p>
             </div>
             <RouterLink

@@ -30,6 +30,17 @@ class ClosingController {
         return service.workspace(actor, businessDate);
     }
 
+    @GetMapping("/spot-inspections/options")
+    SpotOptions spotOptions(@AuthenticationPrincipal(expression = "account") Account actor, @RequestParam String storeId) {
+        return service.spotOptions(actor, storeId);
+    }
+
+    @PostMapping("/spot-inspections")
+    InspectionDetail startSpot(@AuthenticationPrincipal(expression = "account") Account actor,
+                               @Valid @RequestBody SpotRequest request) {
+        return service.startSpot(actor, request);
+    }
+
     @GetMapping("/inspections/{id}")
     InspectionDetail inspection(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id) {
         return service.inspection(actor, id);

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -12,12 +13,13 @@ import java.util.List;
 import java.util.UUID;
 
 final class ClosingApi {
+    private static final int MAX_ID_LENGTH = 64;
     private static final int MAX_NOTE_LENGTH = 2000;
     private static final int MAX_REPORT_TITLE_LENGTH = 120;
     private static final int MAX_REPORT_AREA_LENGTH = 80;
 
     enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN, FOLLOW_UP }
-    enum InspectionType { OPENING, CLOSING, ROUTINE }
+    enum InspectionType { OPENING, CLOSING, ROUTINE, SPOT }
     enum InspectionStatus { UPCOMING, PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum IssueSource { INSPECTION, AD_HOC }
@@ -41,6 +43,14 @@ final class ClosingApi {
                          @NotBlank(message = "请填写现场说明") @Size(max = MAX_NOTE_LENGTH, message = "现场说明过长") String note,
                          String attachmentId, @NotBlank(message = "请选择负责人") String accountId,
                          @NotBlank(message = "请选择执行班次") String shiftId) {}
+
+    record SpotOptions(List<ReassignmentTarget> targets) {}
+    record SpotRequest(@NotNull(message = "缺少抽检请求标识") UUID requestId,
+                       @NotBlank(message = "请选择抽检门店") @Size(max = MAX_ID_LENGTH) String storeId,
+                       @NotBlank(message = "请选择抽检模板") @Size(max = MAX_ID_LENGTH) String templateId,
+                       @NotNull(message = "请选择模板版本") @Positive Integer templateVersion,
+                       @NotBlank(message = "请选择整改负责人") @Size(max = MAX_ID_LENGTH) String accountId,
+                       @NotBlank(message = "请选择整改班次") @Size(max = MAX_ID_LENGTH) String shiftId) {}
 
     record Workspace(LocalDate businessDate, List<StoreChoice> stores, List<InspectionSummary> inspections,
                      List<IssueSummary> issues) {}

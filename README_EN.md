@@ -23,13 +23,14 @@
 
 Xunban helps chain stores schedule and run checks. Headquarters configures stores, shifts, and accounts, then publishes daily, weekly, or monthly check plans using reusable templates. Store teams complete their checks and follow up on issues across shifts until the manager signs off.
 
-The current workflow covers restaurant opening checks, in-service inspections, and closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
+The current workflow covers restaurant opening checks, in-service inspections, and closing checks. You can run it locally with a sample store and accounts for headquarters, store managers, and staff. The app interface is in Chinese.
 
 ## Workspaces
 
 | Workspace | What you can do |
 | --- | --- |
 | **Headquarters** | Publish check plans, track overdue issues, and compare stores by missed checks, late submissions, and recurring issues. Authorized administrators can set up stores, shifts, and accounts. |
+| **Regional supervisor** | Review checks and issues in the assigned region, publish plans or switch template versions in batches, and run one-off spot inspections. |
 | **Store manager** | Review fixes, reassign issues, or add follow-up notes. Receive review and overdue reminders. See daily check results in the weekly report. |
 | **Store staff** | Complete opening, in-service, and closing checks. Receive handovers, reassignments, and review results in the inbox. |
 
@@ -79,6 +80,8 @@ To try an opening check with the demo store, publish a plan for the morning shif
 Select **In-service inspection (营业中巡检)** to schedule multiple rounds in one plan. Staff can see when each round opens and when it is due. Store managers and headquarters track each round by business date.
 
 Headquarters can switch template versions or stop issuing checks. Changes to active plans take effect on the next business date. Future plans use their scheduled start date. Checks already issued retain their original items and version.
+
+Headquarters administrators can group stores into regions and create regional supervisor accounts. Headquarters and supervisors can publish and update plans for stores in a region in one batch. Store staff address findings from spot inspections, and store managers review the fixes. Weekly completion rates continue to use scheduled checks. [Regional supervision design (中文)](./docs/plans/09-regional-supervision.md)
 
 Checklist items can require a numeric reading, such as a freezer temperature. An out-of-range reading opens an issue. Headquarters can allow a reasoned N/A response, set an issue severity, and override the time allowed to resolve an issue on each item. Managers can see the original reading and deadline on the issue.
 

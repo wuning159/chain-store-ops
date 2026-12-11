@@ -11,7 +11,7 @@ export const INSPECTION_REFRESH_MS = 30_000
 export const INSPECTION_DECIMAL_PATTERN = '-?[0-9]{1,9}(?:\\.[0-9]{1,3})?'
 const inspectionDecimal = new RegExp(`^${INSPECTION_DECIMAL_PATTERN}$`)
 export const ISSUE_SEVERITY_NAMES: Record<IssueSeverity, string> = { NORMAL: '一般', HIGH: '较高', CRITICAL: '严重' }
-export const ISSUE_SOURCE_NAMES: Record<IssueSummary['source'], string> = { INSPECTION: '计划检查', AD_HOC: '随手报' }
+export const ISSUE_SOURCE_NAMES: Record<IssueSummary['source'], string> = { INSPECTION: '检查发现', AD_HOC: '随手报' }
 export const ISSUE_EVENT_NAMES: Record<EventType, string> = {
   CREATED: '发现异常',
   HANDOVER_REQUESTED: '发起交接',
@@ -39,7 +39,7 @@ export function formatDateTime(value: string | null | undefined, timeZone = DEFA
 }
 
 export function inspectionTypeName(type: InspectionType) {
-  return { OPENING: '开店检查', CLOSING: '闭店检查', ROUTINE: '营业中巡检' }[type]
+  return { OPENING: '开店检查', CLOSING: '闭店检查', ROUTINE: '营业中巡检', SPOT: '专项抽检' }[type]
 }
 
 export function inspectionStatus(status: InspectionStatus) {

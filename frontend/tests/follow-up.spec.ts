@@ -16,7 +16,7 @@ const accounts = {
   HQ: { id: 'hq', username: 'hq', displayName: '运营总部', role: 'HQ' },
   MANAGER: { id: 'manager', username: 'manager', displayName: '周明', role: 'MANAGER' },
   STAFF: { ...owner, username: 'night', role: 'STAFF' },
-} satisfies Record<Account['role'], Account>
+} satisfies Record<Exclude<Account['role'], 'SUPERVISOR'>, Account>
 const first: FollowUpIssue = {
   id: 'north-issue', source: 'INSPECTION', code: 'YC-0042', title: '后门门垫异常', storeId: north.storeId, storeName: north.storeName,
   storeZoneId: north.storeZoneId, businessDate, status: 'IN_PROGRESS', assignee: owner,

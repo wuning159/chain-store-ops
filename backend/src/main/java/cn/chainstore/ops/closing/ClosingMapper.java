@@ -18,7 +18,8 @@ interface ClosingMapper {
     record PlanRound(int roundNumber, String name, LocalTime startsAt, LocalTime endsAt) {}
     record Check(String id, String storeId, String storeName, String storeZoneId, String shiftId, String shiftName,
                  String title, LocalDate businessDate, InspectionType inspectionType, int roundNumber, String roundName,
-                 OffsetDateTime availableAt, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
+                 OffsetDateTime availableAt, OffsetDateTime dueAt, OffsetDateTime submittedAt,
+                 String spotSupervisorId, String spotAssigneeId) {}
     record Issue(String id, String code, IssueSource source, String itemId, String inspectionId, String title, String area,
                  String storeId, String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status,
                  OffsetDateTime dueAt, String assigneeId, String assigneeName, String assigneeShiftId,
@@ -34,6 +35,7 @@ interface ClosingMapper {
                       String reviewedById, String reviewedByName, OffsetDateTime reviewedAt) {}
     record EventRow(EventType type, String actorId, String actorName, OffsetDateTime occurredAt, String note) {}
     record ReportReplay(String issueId, boolean sameContent) {}
+    record SpotReplay(String inspectionId, boolean sameContent) {}
 
     List<PlanTarget> planTargets();
     String planOrganization(@Param("id") String id);
@@ -51,6 +53,10 @@ interface ClosingMapper {
                            @Param("dueAt") OffsetDateTime dueAt);
 
     List<Check> inspections(@Param("storeId") String storeId, @Param("date") LocalDate date);
+    SpotReplay findSpot(@Param("supervisorId") String supervisorId, @Param("request") SpotRequest request);
+    int createSpot(@Param("id") String id, @Param("supervisorId") String supervisorId,
+                   @Param("request") SpotRequest request, @Param("title") String title, @Param("shiftName") String shiftName,
+                   @Param("businessDate") LocalDate businessDate, @Param("dueAt") OffsetDateTime dueAt);
     Check inspection(@Param("id") String id);
     String lockInspection(@Param("id") String id);
     List<InspectionItem> items(@Param("id") String id);

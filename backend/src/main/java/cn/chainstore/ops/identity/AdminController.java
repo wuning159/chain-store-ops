@@ -41,6 +41,19 @@ class AdminController {
         service.updateStore(actor, id, input);
     }
 
+    @PostMapping("/store-groups")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void createGroup(@AuthenticationPrincipal(expression = "account") Account actor, @Valid @RequestBody GroupInput input) {
+        service.saveGroup(actor, null, input);
+    }
+
+    @PutMapping("/store-groups/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateGroup(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
+                     @Valid @RequestBody GroupInput input) {
+        service.saveGroup(actor, id, input);
+    }
+
     @PostMapping("/stores/{id}/shifts")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void createShift(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,

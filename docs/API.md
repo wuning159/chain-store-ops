@@ -8,11 +8,12 @@
 
 | 接口 | 请求和响应 |
 | --- | --- |
-| `GET /api/admin` | 有管理权限的总部账号读取本组织的 `{stores,shifts,users}`。用户含 `id`、`username`、`displayName`、`role`、`storeId`、`shiftIds`、`enabled`、`canManage` |
+| `GET /api/admin` | 有管理权限的总部账号读取本组织的 `{stores,shifts,users,groups}`。片区项为 `{id,name,storeIds}`。用户含 `id`、`username`、`displayName`、`role`、`storeId`、`shiftIds`、`enabled`、`canManage`、`groupId` |
 | `POST /api/admin/stores`、`PUT /api/admin/stores/{id}` | `{name,zoneId,businessDayStart}` |
+| `POST /api/admin/store-groups`、`PUT /api/admin/store-groups/{id}` | `{name,storeIds}`。传提交后的完整成员名单。门店已在其他片区时返回 `409` |
 | `POST /api/admin/stores/{id}/shifts`、`PUT /api/admin/stores/{id}/shifts/{shiftId}` | `{name,startsAt,endsAt}`，时间使用本地 `HH:mm` |
-| `POST /api/admin/users` | `{username,displayName,role,storeId,shiftIds,password,canManage}`，初始密码登录后必须修改 |
-| `PUT /api/admin/users/{id}` | `{displayName,role,storeId,shiftIds,enabled,canManage}`，总部账号传 `storeId: null`，总部及店长账号传 `shiftIds: []` |
+| `POST /api/admin/users` | `{username,displayName,role,storeId,shiftIds,password,canManage,groupId}`，初始密码登录后必须修改 |
+| `PUT /api/admin/users/{id}` | `{displayName,role,storeId,shiftIds,enabled,canManage,groupId}`。总部和督导的 `storeId` 为空。仅店员分配班次，仅督导分配 `groupId` |
 | `POST /api/admin/users/{id}/password` | `{password}`，使原会话失效并要求首次登录改密 |
 | `POST /api/issues/{id}/reassignments` | 本店店长提交 `{accountId,shiftId,note}`，成功返回异常详情。可转派时，详情提供 `REASSIGN` 和候选 `reassignmentTargets` |
 
@@ -20,15 +21,17 @@
 
 ## 检查模板与计划
 
-总部账号可访问 `/api/planning`。检查计划权限按总部角色判定。
+总部查看组织内计划，督导查看片区内门店的计划。模板由组织共享，总部负责维护。督导的计划写入使用批量接口，原写接口继续限总部。
 
 | 接口 | 请求和响应 |
 | --- | --- |
-| `GET /api/planning` | `{stores,shifts,templates,plans,exemptions}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name` |
+| `GET /api/planning` | `{stores,shifts,templates,plans,exemptions,groups}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name`，片区返回 `id`、`name`、`storeIds` |
 | `POST /api/planning/templates` | `{title,items}`，创建模板和版本 1 |
 | `PUT /api/planning/templates/{id}` | `{title,items,expectedVersion}`，发布新版本，编辑基线过期返回 `409` |
 | `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn,inspectionType,rounds,frequency,weekdays,monthDay}`，发布计划，开始日期不得早于门店当前营业日 |
 | `PUT /api/planning/plans/{id}/version` | `{templateVersion}`，为同一模板安排下一营业日生效的版本 |
+| `POST /api/planning/plans/batch` | `{groupId,plans}`。使用同一模板版本、检查类型、周期和轮次，每店指定自己的 `storeId`、`shiftId` 和 `startsOn` |
+| `PUT /api/planning/plans/batch/version` | `{groupId,templateId,templateVersion,targets:[{planId,expectedVersion,expectedRevisionStartsOn}]}`。每个目标须为片区内使用该模板的计划 |
 | `POST /api/planning/plans/{id}/stop` | 停止后续营业日下发，保留已下发任务 |
 | `PUT /api/planning/stores/{storeId}/exemptions/{businessDate}` | `{kind}`，登记或更新停业／免检。允许当前及未来营业日 |
 | `DELETE /api/planning/stores/{storeId}/exemptions/{businessDate}` | 撤销尚未进行派单计算的未来营业日的停业／免检，无请求体 |
@@ -51,13 +54,15 @@
 
 `exemptions` 含各店当前及未来营业日的 `{storeId,businessDate,kind}`。`kind` 为 `CLOSED`（停业）或 `EXEMPT`（免检）。两种记录都跳过该店该营业日尚未派发的全部计划检查及巡检轮次。已派出的检查继续执行和统计。写操作成功返回 `204`。试图修改过去日期、撤销当前营业日或撤销已计算派单的营业日时返回 `400`。访问其他组织的门店返回 `404`。
 
+批量接口接受 1 至 50 项，返回 `{plans:[{planId,storeId,effectiveOn}]}`，任一目标校验失败时全批回滚。换版最早从门店下一营业日生效，同时避开计划开始前和已经计算派单的营业日。已安排同一目标版本时返回原生效日，其他过期基线返回 `409`。
+
 ## 异常跟进
 
 总部和店长通过 `GET /api/follow-up` 查询跨营业日未结异常。支持可选的 `storeId`、`status`（`AWAITING_ACCEPTANCE`、`IN_PROGRESS` 或 `AWAITING_REVIEW`）、`overdueOnly`（默认 `false`）和 `page`（从 1 开始）。总部访问所属组织，店长访问本店。列表按截止时间升序排列，每页 30 项。
 
 返回 `{asOf,stores,issues,total,page,pageSize}`。`stores` 包含可见门店的 `storeId`、`storeName`、`storeZoneId`、`openCount`、`overdueCount`、`awaitingAcceptance`、`inProgress`、`awaitingReview` 和 `maxOverdueMinutes`。汇总覆盖所有可见门店，列表筛选和分页只影响 `issues` 与 `total`。`issues` 每项为 `{id,code,source,title,storeId,storeName,storeZoneId,businessDate,status,severity,assignee,dueAt,overdue,overdueMinutes}`。
 
-跟进列表、`IssueSummary` 和详情均返回来源 `source`（`INSPECTION` 或 `AD_HOC`）、`storeZoneId`、`severity`、`dueAt`、`overdue` 和 `overdueMinutes`。等级和截止时间在建单时确定。随手报及历史异常的默认等级为 `NORMAL`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
+跟进列表、`IssueSummary` 和详情均返回来源 `source`（`INSPECTION` 或 `AD_HOC`）、`storeZoneId`、`severity`、`dueAt`、`overdue` 和 `overdueMinutes`。`INSPECTION` 表示检查发现，涵盖计划检查与专项抽检。`AD_HOC` 表示随手报。等级和截止时间在建单时确定。随手报及历史异常的默认等级为 `NORMAL`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
 
 本店店长通过 `POST /api/issues/{id}/follow-ups` 提交 `{note}`。在开放的异常单中，`allowedActions` 包含 `FOLLOW_UP`。成功返回最新异常详情，时间线新增 `FOLLOW_UP_NOTED`，保留原负责人、状态和截止时间。异常已关闭时返回 `409`。
 
@@ -96,13 +101,13 @@
 
 返回 `{weekStart,weekEnd,asOf,stores,summary,byStore,daily,recurring}`。`stores` 列出可见门店 `{id,name}`，`byStore` 每项为 `{storeId,storeName,stats}`，`daily` 包含七天的 `{date,stats}`。`summary` 和 `stats` 均含 `onTimeCount,lateCount,missedCount,pendingCount,issueCount,openIssueCount`，按检查单原营业日归集。另含 `adHocIssueCount`（随手报总数）、`openAdHocIssueCount`（其中当前未结数），按上报时的门店营业日归集。
 
-`recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。按周期或免检日期跳过的检查不产生任务，也不进入完成率分母。完成率分母为 `onTimeCount + lateCount + missedCount`。
+`recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的计划检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。按周期或免检日期跳过的检查不产生任务，也不进入完成率分母。完成率分母为 `onTimeCount + lateCount + missedCount`。专项抽检和关联异常通过原单追溯，周报及导出只计计划检查与随手报各自的统计项。
 
 `GET /api/reports/weekly/export` 接受相同的 `weekStart`、`storeId`，并要求 `format=csv` 或 `format=xlsx`。成功以附件返回文件，沿用周报权限。以下载时的 `asOf` 生成总计、按店、逐日和重复问题。完成率分子为按时与迟交之和，无分母时留空。随手报单列总数与未结数。CSV 使用带 BOM 的 UTF-8，按「记录类型」区分四组。Excel 将四组放入独立工作表，计数与完成率为数字单元格。外部文本按字面导出。 [周报导出口径](./plans/08-issue-archive-and-exports.md#周报-csv-与-excel)
 
 ## 异常档案与整改报告
 
-总部访问本组织，店长访问本店，店员访问档案或报告返回 `403`。门店或异常单不存在或超出可见范围时返回 `404`。
+总部访问本组织，店长访问本店，督导和店员访问档案或报告返回 `403`。门店或异常单不存在或超出可见范围时返回 `404`。
 
 | 接口 | 请求和响应 |
 | --- | --- |
@@ -125,7 +130,7 @@
 | --- | --- |
 | `GET /api/csrf` | 返回 `{headerName, token}`。首次进入、登录后和退出后重新获取。 |
 | `POST /api/session` | 用 `application/x-www-form-urlencoded` 提交 `username`、`password`，成功返回 204。 |
-| `GET /api/session` | 当前账户 `{id, username, displayName, role}`，角色 `HQ`、`MANAGER`、`STAFF`。 |
+| `GET /api/session` | 当前账户 `{id, username, displayName, role, canManage, mustChangePassword}`，角色 `HQ`、`SUPERVISOR`、`MANAGER`、`STAFF`。 |
 | `DELETE /api/session` | 退出，成功返回 204。 |
 | `GET /api/workspace?businessDate=YYYY-MM-DD` | 返回 `{businessDate, stores, inspections, issues}`。`stores` 每项 `{id, name}`。查询参数可省略。 |
 
@@ -148,6 +153,15 @@
 后台任务领取超过保留期的未绑定照片后，查看或在检查、整改中提交该附件 ID 均返回 `404`，调用方可重新上传。已经绑定到业务记录的照片沿用现有读取规则。
 
 Web 端压缩后仍使用相同的 multipart 上传接口。检查草稿保存在本机浏览器，提交只引用已上传的附件 ID。
+
+### 到店专项抽检
+
+| 接口 | 请求与响应 |
+| --- | --- |
+| `GET /api/spot-inspections/options?storeId=...` | 在督导片区内查询门店，返回 `{targets}`，候选结构与随手报一致。模板来自计划概览。 |
+| `POST /api/spot-inspections` | `{requestId,storeId,templateId,templateVersion,accountId,shiftId}`，创建或重放抽检，返回 `InspectionDetail`。 |
+
+专项抽检的 `inspectionType` 为 `SPOT`。`requestId` 使用 UUID，同一内容可重试。服务端快照模板版本，将检查归入发起时的门店营业日，下一营业日切换时到期。仅发起督导有提交资格。用原检查提交接口校验阈值及照片，生成的异常由指定店员处理，发现人保留督导。选择的责任人员已失去资格时返回 `409`。
 
 ## 异常整改
 

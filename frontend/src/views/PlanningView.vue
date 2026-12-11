@@ -2,13 +2,15 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
-  type PlanFields, type PlanningWorkspace, type RoutineRound, type StoreExemption,
+  type PlanBatchResult, type PlanFields, type PlanningWorkspace, type Role, type RoutineRound, type StoreExemption,
 } from '../api'
 import { INSPECTION_DECIMAL_PATTERN, ISSUE_SEVERITY_NAMES, inspectionTypeName } from '../presentation'
 
-type Editor = 'checklist' | 'publish' | 'version' | 'stop' | 'exemption' | 'remove-exemption'
+type Editor = 'checklist' | 'publish' | 'version' | 'stop' | 'exemption' | 'remove-exemption' | 'batch-publish' | 'batch-version'
 type DraftItem = ChecklistItem & { key: number }
+type BatchStore = Pick<PlanFields, 'storeId' | 'shiftId' | 'startsOn'> & { businessDate: string; selected: boolean }
 
+const props = defineProps<{ role: Extract<Role, 'HQ' | 'SUPERVISOR'> }>()
 const MAX_ITEMS = 100
 const MAX_TEXT_LENGTH = 100
 const MAX_UNIT_LENGTH = 16
@@ -16,6 +18,7 @@ const MAX_ISSUE_SLA_HOURS = 720
 const MAX_ROUNDS = 12
 const MAX_ROUND_NAME_LENGTH = 60
 const MAX_MONTH_DAY = 31
+const MAX_BATCH_SIZE = 50
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 const EXEMPTION_NAMES: Record<StoreExemption['kind'], string> = { CLOSED: '停业', EXEMPT: '免检' }
 const emit = defineEmits<{ changed: [] }>()
@@ -35,6 +38,10 @@ const items = ref<DraftItem[]>([])
 const rounds = ref<(RoutineRound & { key: number })[]>([])
 const weekdays = ref<number[]>([])
 const monthDay = ref<number | ''>('')
+const groupId = ref('')
+const batchStores = ref<BatchStore[]>([])
+const selectedPlans = ref<string[]>([])
+const batchResults = ref<PlanBatchResult['plans']>([])
 const exemptionFields = ref<StoreExemption>({ storeId: '', businessDate: '', kind: 'CLOSED' })
 let nextItemKey = 0
 const planFields = ref<Omit<PlanFields, 'templateVersion' | 'weekdays' | 'monthDay'>>({
@@ -42,15 +49,24 @@ const planFields = ref<Omit<PlanFields, 'templateVersion' | 'weekdays' | 'monthD
 })
 
 const activeStore = computed(() => workspace.value?.stores.find(store => store.id === planFields.value.storeId))
-const availableShifts = computed(() => workspace.value?.shifts.filter(shift => shift.storeId === planFields.value.storeId) ?? [])
+const canManagePlans = computed(() => props.role === 'HQ')
+const availableShifts = computed(() => shiftsForStore(planFields.value.storeId))
 const selectedTemplate = computed(() => workspace.value?.templates.find(template => template.id === planFields.value.templateId))
 const latestPlanTemplate = computed(() => workspace.value?.templates.find(template => template.id === planToEdit.value?.templateId))
 const eligibleStores = computed(() => workspace.value?.stores.filter(store =>
   workspace.value?.shifts.some(shift => shift.storeId === store.id)) ?? [])
 const exemptionStore = computed(() => workspace.value?.stores.find(store => store.id === exemptionFields.value.storeId))
+const groups = computed(() => workspace.value?.groups ?? [])
+const selectedGroup = computed(() => groups.value.find(group => group.id === groupId.value))
+const selectedBatchStores = computed(() => batchStores.value.filter(store => store.selected))
+const versionCandidates = computed(() => workspace.value?.plans.filter(plan =>
+  plan.templateId === selectedTemplate.value?.id && selectedGroup.value?.storeIds.includes(plan.storeId)
+  && !plan.endsBefore && plan.version !== selectedTemplate.value?.version) ?? [])
 const dialogTitle = computed(() => {
   if (editor.value === 'checklist') return templateToEdit.value ? '保存模板新版本' : '新建模板'
   if (editor.value === 'publish') return '发布计划'
+  if (editor.value === 'batch-publish') return '批量发布计划'
+  if (editor.value === 'batch-version') return '批量切换模板版本'
   if (editor.value === 'version') return '切换模板版本'
   if (editor.value === 'exemption') return exemptionToEdit.value ? '修改免检日' : '登记免检日'
   if (editor.value === 'remove-exemption') return '撤销免检日'
@@ -75,6 +91,10 @@ function storeName(id: string) {
 
 function shiftName(id: string) {
   return workspace.value?.shifts.find(shift => shift.id === id)?.name ?? '未知班次'
+}
+
+function shiftsForStore(storeId: string) {
+  return workspace.value?.shifts.filter(shift => shift.storeId === storeId) ?? []
 }
 
 function planStatus(plan: ChecklistPlan) {
@@ -104,6 +124,7 @@ async function open(mode: Editor) {
   editor.value = mode
   saveError.value = ''
   feedback.value = ''
+  batchResults.value = []
   await nextTick()
   dialog.value?.showModal()
 }
@@ -142,7 +163,7 @@ function addRound() {
   rounds.value.push({ key: nextItemKey++, name: '', startsAt: '', endsAt: '' })
 }
 
-function openPlan() {
+function openPlan(batch = false) {
   planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
   planFields.value.storeId = eligibleStores.value[0]?.id ?? ''
   planFields.value.inspectionType = 'CLOSING'
@@ -152,7 +173,28 @@ function openPlan() {
   rounds.value = []
   addRound()
   selectStore()
-  void open('publish')
+  if (batch) {
+    groupId.value = groups.value[0]?.id ?? ''
+    selectBatchGroup()
+  }
+  void open(batch ? 'batch-publish' : 'publish')
+}
+
+function selectBatchGroup() {
+  batchStores.value = (workspace.value?.stores ?? [])
+    .filter(store => selectedGroup.value?.storeIds.includes(store.id))
+    .map(store => ({
+      storeId: store.id, shiftId: shiftsForStore(store.id)[0]?.id ?? '', businessDate: store.businessDate,
+      startsOn: store.businessDate, selected: false,
+    }))
+  selectedPlans.value = []
+}
+
+function openBatchVersion() {
+  groupId.value = groups.value[0]?.id ?? ''
+  planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
+  selectedPlans.value = []
+  void open('batch-version')
 }
 
 function editPlan(mode: 'version' | 'stop', plan: ChecklistPlan) {
@@ -209,7 +251,8 @@ async function save() {
         feedback.value = '模板版本已保存。'
         break
       }
-      case 'publish': {
+      case 'publish':
+      case 'batch-publish': {
         if (!selectedTemplate.value) return
         const { frequency } = planFields.value
         if (frequency === 'WEEKLY' && !weekdays.value.length) {
@@ -225,8 +268,32 @@ async function save() {
         if (payload.inspectionType === 'ROUTINE') {
           payload.rounds = rounds.value.map(({ name, startsAt, endsAt }) => ({ name, startsAt, endsAt }))
         }
-        await api.publishPlan(payload)
-        feedback.value = '计划已发布。'
+        if (editor.value === 'batch-publish') {
+          if (!selectedBatchStores.value.length) {
+            saveError.value = '请至少选择一家门店。'
+            return
+          }
+          const plans = selectedBatchStores.value.map(({ storeId, shiftId, startsOn }) => ({ ...payload, storeId, shiftId, startsOn }))
+          batchResults.value = (await api.publishPlanBatch({ groupId: groupId.value, plans })).plans
+          feedback.value = '批量计划已发布。'
+        } else {
+          await api.publishPlan(payload)
+          feedback.value = '计划已发布。'
+        }
+        break
+      }
+      case 'batch-version': {
+        if (!selectedTemplate.value) return
+        if (!selectedPlans.value.length) {
+          saveError.value = '请至少选择一份计划。'
+          return
+        }
+        const targets = versionCandidates.value.filter(plan => selectedPlans.value.includes(plan.id))
+          .map(plan => ({ planId: plan.id, expectedVersion: plan.version, expectedRevisionStartsOn: plan.revisionStartsOn }))
+        batchResults.value = (await api.updatePlanVersionBatch({
+          groupId: groupId.value, templateId: selectedTemplate.value.id, templateVersion: selectedTemplate.value.version, targets,
+        })).plans
+        feedback.value = '批量模板换版已安排。'
         break
       }
       case 'version':
@@ -272,7 +339,12 @@ onMounted(load)
       <p>按门店营业日和班次发布开店、营业中和闭店检查。</p>
     </header>
 
-    <p v-if="feedback" class="notice" role="status">{{ feedback }}</p>
+    <div v-if="feedback" class="notice" role="status">
+      {{ feedback }}
+      <ul v-if="batchResults.length" class="round-list">
+        <li v-for="result in batchResults" :key="result.planId">{{ storeName(result.storeId) }} · {{ result.effectiveOn }} 生效</li>
+      </ul>
+    </div>
     <div v-if="loadError" class="notice error" role="alert">
       {{ loadError }}
       <button class="btn" type="button" :disabled="loading" @click="load">重试</button>
@@ -280,7 +352,7 @@ onMounted(load)
     <p v-if="loading && !workspace" class="surface empty" role="status">正在读取检查计划…</p>
 
     <template v-if="workspace">
-      <section class="surface planning-panel" aria-labelledby="checklists-title">
+      <section v-if="canManagePlans" class="surface planning-panel" aria-labelledby="checklists-title">
         <div class="panel-heading">
           <h2 id="checklists-title">检查模板</h2>
           <button class="btn primary" type="button" :disabled="loading" @click="editTemplate()">新建模板</button>
@@ -306,12 +378,16 @@ onMounted(load)
       <section class="surface planning-panel" aria-labelledby="plans-title">
         <div class="panel-heading">
           <h2 id="plans-title">派单计划</h2>
-          <button class="btn primary" type="button" :disabled="loading || !workspace.templates.length || !eligibleStores.length" @click="openPlan">发布计划</button>
+          <div class="row-actions">
+            <button v-if="canManagePlans" class="btn primary" type="button" :disabled="loading || !workspace.templates.length || !eligibleStores.length" @click="openPlan()">发布计划</button>
+            <button class="btn" type="button" :disabled="loading || !workspace.templates.length || !groups.some(group => group.storeIds.length)" @click="openPlan(true)">批量发布计划</button>
+            <button class="btn" type="button" :disabled="loading || !workspace.templates.length || !workspace.plans.length || !groups.length" @click="openBatchVersion">批量切换模板版本</button>
+          </div>
         </div>
         <p v-if="!eligibleStores.length" class="panel-hint">请先在「门店与账号」配置至少一个门店班次。</p>
         <div v-if="workspace.plans.length" class="table-wrap" role="region" aria-label="计划列表" tabindex="0">
           <table>
-            <thead><tr><th scope="col">模板名称</th><th scope="col">检查类型</th><th scope="col">门店与班次</th><th scope="col">派单周期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">模板名称</th><th scope="col">检查类型</th><th scope="col">门店与班次</th><th scope="col">派单周期</th><th scope="col">模板版本</th><th scope="col">状态</th><th v-if="canManagePlans" scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="plan in workspace.plans" :key="plan.id">
                 <th scope="row">{{ plan.title }}</th>
@@ -329,7 +405,7 @@ onMounted(load)
                 </td>
                 <td>第 {{ plan.version }} 版<small v-if="plan.revisionStartsOn > plan.startsOn"> · {{ plan.revisionStartsOn }} 生效</small></td>
                 <td><span class="badge">{{ planStatus(plan) }}</span></td>
-                <td>
+                <td v-if="canManagePlans">
                   <div v-if="plan.templateId && !plan.endsBefore" class="row-actions">
                     <button v-if="hasNewVersion(plan)" class="btn" type="button" :disabled="loading" @click="editPlan('version', plan)">切换新版</button>
                     <button class="btn" type="button" :disabled="loading" @click="editPlan('stop', plan)">停用</button>
@@ -343,7 +419,7 @@ onMounted(load)
         <p v-else class="empty">暂无派单计划。</p>
       </section>
 
-      <section class="surface planning-panel" aria-labelledby="exemptions-title">
+      <section v-if="canManagePlans" class="surface planning-panel" aria-labelledby="exemptions-title">
         <div class="panel-heading">
           <h2 id="exemptions-title">门店停业与免检</h2>
           <button class="btn primary" type="button" :disabled="loading || !workspace.stores.length" @click="editExemption()">登记免检日</button>
@@ -374,6 +450,12 @@ onMounted(load)
       <form @submit.prevent="save">
         <h2 id="planning-dialog-title">{{ dialogTitle }}</h2>
         <fieldset class="planning-fields" :disabled="saving">
+          <template v-if="editor === 'batch-publish' || editor === 'batch-version'">
+            <label for="plan-group">片区</label>
+            <select id="plan-group" v-model="groupId" required @change="selectBatchGroup">
+              <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
+            </select>
+          </template>
           <template v-if="editor === 'checklist'">
             <label for="checklist-title">模板名称</label>
             <input id="checklist-title" v-model.trim="templateTitle" :maxlength="MAX_TEXT_LENGTH" required>
@@ -436,7 +518,7 @@ onMounted(load)
             </fieldset>
             <button class="btn add-item" type="button" :disabled="items.length >= MAX_ITEMS" @click="addItem">添加检查项</button>
           </template>
-          <template v-else-if="editor === 'publish'">
+          <template v-else-if="editor === 'publish' || editor === 'batch-publish'">
             <label for="plan-type">检查类型</label>
             <select id="plan-type" v-model="planFields.inspectionType" aria-describedby="plan-deadline">
               <option value="CLOSING">闭店检查</option>
@@ -447,18 +529,44 @@ onMounted(load)
             <select id="plan-template" v-model="planFields.templateId" required>
               <option v-for="template in workspace?.templates" :key="template.id" :value="template.id">{{ template.title }} · 第 {{ template.version }} 版</option>
             </select>
-            <label for="plan-store">门店</label>
-            <select id="plan-store" v-model="planFields.storeId" required @change="selectStore">
-              <option v-for="store in eligibleStores" :key="store.id" :value="store.id">{{ store.name }}</option>
-            </select>
-            <label for="plan-shift">执行班次</label>
-            <select id="plan-shift" v-model="planFields.shiftId" required>
-              <option v-for="shift in availableShifts" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
-            </select>
+            <template v-if="editor === 'publish'">
+              <label for="plan-store">门店</label>
+              <select id="plan-store" v-model="planFields.storeId" required @change="selectStore">
+                <option v-for="store in eligibleStores" :key="store.id" :value="store.id">{{ store.name }}</option>
+              </select>
+              <label for="plan-shift">执行班次</label>
+              <select id="plan-shift" v-model="planFields.shiftId" required>
+                <option v-for="shift in availableShifts" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
+              </select>
+              <label for="plan-start">开始营业日</label>
+              <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
+            </template>
+            <template v-else>
+              <p class="field-hint">已选 {{ selectedBatchStores.length }} / {{ MAX_BATCH_SIZE }} 家门店</p>
+              <p v-if="!batchStores.length" class="field-hint">此片区暂无可用门店。</p>
+              <fieldset v-for="entry in batchStores" :key="entry.storeId" class="checklist-item">
+                <legend>{{ storeName(entry.storeId) }}</legend>
+                <label class="checkbox-row">
+                  <input v-model="entry.selected" type="checkbox" :disabled="!entry.shiftId || (!entry.selected && selectedBatchStores.length >= MAX_BATCH_SIZE)">
+                  选择 {{ storeName(entry.storeId) }}
+                </label>
+                <p v-if="!shiftsForStore(entry.storeId).length" class="field-hint">该门店暂无班次。</p>
+                <div v-if="entry.selected" class="item-fields">
+                  <div class="batch-field">
+                    <label :for="`batch-shift-${entry.storeId}`">执行班次</label>
+                    <select :id="`batch-shift-${entry.storeId}`" v-model="entry.shiftId" required>
+                      <option v-for="shift in shiftsForStore(entry.storeId)" :key="shift.id" :value="shift.id">{{ shift.name }}</option>
+                    </select>
+                  </div>
+                  <div class="batch-field">
+                    <label :for="`batch-start-${entry.storeId}`">开始营业日</label>
+                    <input :id="`batch-start-${entry.storeId}`" v-model="entry.startsOn" type="date" required :min="entry.businessDate">
+                  </div>
+                </div>
+              </fieldset>
+            </template>
             <p v-if="planFields.inspectionType === 'ROUTINE'" id="plan-deadline" class="field-hint">按所选门店的当地时间填写每轮的开始和截止时间，同一计划内的时段不能重叠。</p>
             <p v-else id="plan-deadline" class="field-hint">{{ inspectionTypeName(planFields.inspectionType) }}以班次{{ planFields.inspectionType === 'OPENING' ? '开始' : '结束' }}时间为截止。</p>
-            <label for="plan-start">开始营业日</label>
-            <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
             <label for="plan-frequency">派单周期</label>
             <select id="plan-frequency" v-model="planFields.frequency">
               <option value="DAILY">每日</option>
@@ -502,6 +610,21 @@ onMounted(load)
               </fieldset>
               <button class="btn add-item" type="button" :disabled="rounds.length >= MAX_ROUNDS" @click="addRound">添加轮次</button>
             </template>
+          </template>
+          <template v-else-if="editor === 'batch-version'">
+            <label for="batch-version-template">检查模板</label>
+            <select id="batch-version-template" v-model="planFields.templateId" required @change="selectedPlans = []">
+              <option v-for="template in workspace?.templates" :key="template.id" :value="template.id">{{ template.title }} · 第 {{ template.version }} 版</option>
+            </select>
+            <fieldset class="checklist-item">
+              <legend>待换版计划</legend>
+              <p v-if="!versionCandidates.length" class="field-hint">该片区内暂无待换版的同模板计划。</p>
+              <label v-for="plan in versionCandidates" :key="plan.id" class="checkbox-row">
+                <input v-model="selectedPlans" type="checkbox" :value="plan.id" :disabled="!selectedPlans.includes(plan.id) && selectedPlans.length >= MAX_BATCH_SIZE">
+                {{ storeName(plan.storeId) }} · {{ shiftName(plan.shiftId) }} · {{ inspectionTypeName(plan.inspectionType) }} · 第 {{ plan.version }} 版
+              </label>
+              <p class="field-hint">已选 {{ selectedPlans.length }} / {{ MAX_BATCH_SIZE }} 份计划。提交后显示各店生效日。</p>
+            </fieldset>
           </template>
           <template v-else-if="editor === 'exemption'">
             <p v-if="exemptionToEdit" class="plan-context">{{ storeName(exemptionFields.storeId) }} · {{ exemptionFields.businessDate }}</p>
@@ -562,6 +685,7 @@ td, small { color: var(--ink-secondary); }
 .checklist-item { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
 .item-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .item-fields label { display: grid; gap: 4px; min-width: 0; }
+.batch-field { display: grid; gap: 4px; min-width: 0; }
 .item-fields input { width: 100%; }
 .item-options { margin-top: 8px; }
 .checkbox-row { display: flex; align-items: center; gap: 6px; min-height: 32px; }

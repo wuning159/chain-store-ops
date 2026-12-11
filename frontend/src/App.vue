@@ -20,12 +20,16 @@ let workspaceRequest: AbortController | undefined
 let unreadRequest: AbortController | undefined
 let unreadTimer: number | undefined
 const unreadCount = ref(0)
-const canReadNotifications = computed(() => account.value && account.value.role !== 'HQ' && !account.value.mustChangePassword)
+const storeMember = computed(() => account.value?.role === 'STAFF' || account.value?.role === 'MANAGER')
+const canReadNotifications = computed(() => storeMember.value && !account.value?.mustChangePassword)
+const planningRole = computed(() => account.value?.role === 'HQ' || account.value?.role === 'SUPERVISOR' ? account.value.role : undefined)
+const reportRole = computed(() => account.value?.role === 'HQ' || account.value?.role === 'MANAGER' ? account.value.role : undefined)
+const canAdminister = computed(() => account.value?.role === 'HQ' && account.value.canManage)
 const printReportRoute = computed(() => router.currentRoute.value.name === 'issue-print-report')
 const UNREAD_REFRESH_MS = 60_000
 const MAX_UNREAD_BADGE = 99
 
-const roleNames = { HQ: '总部', MANAGER: '店长', STAFF: '店员' }
+const roleNames = { HQ: '总部', MANAGER: '店长', STAFF: '店员', SUPERVISOR: '区域督导' }
 const editingPassword = ref(false)
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -227,17 +231,17 @@ onUnmounted(() => {
       </div>
       <div v-if="account" class="account-bar">
         <span class="account-detail"><span>{{ roleNames[account.role] }}</span> {{ account.displayName }}</span>
-        <RouterLink v-if="account.role === 'HQ' && !account.mustChangePassword" class="btn bar-button" to="/planning">检查计划</RouterLink>
-        <RouterLink v-if="account.role !== 'STAFF' && !account.mustChangePassword" class="btn bar-button" to="/follow-up">异常跟进</RouterLink>
-        <RouterLink v-if="account.role !== 'STAFF' && !account.mustChangePassword" class="btn bar-button" to="/issue-archive">异常档案</RouterLink>
-        <RouterLink v-if="account.role !== 'STAFF' && !account.mustChangePassword" class="btn bar-button" to="/reports/weekly">门店周报</RouterLink>
+        <RouterLink v-if="planningRole && !account.mustChangePassword" class="btn bar-button" to="/planning">检查计划</RouterLink>
+        <RouterLink v-if="reportRole && !account.mustChangePassword" class="btn bar-button" to="/follow-up">异常跟进</RouterLink>
+        <RouterLink v-if="reportRole && !account.mustChangePassword" class="btn bar-button" to="/issue-archive">异常档案</RouterLink>
+        <RouterLink v-if="reportRole && !account.mustChangePassword" class="btn bar-button" to="/reports/weekly">门店周报</RouterLink>
         <RouterLink v-if="canReadNotifications" class="btn bar-button" to="/notifications"
           :aria-label="unreadCount ? `消息，未读 ${unreadCount} 条` : '消息'">
           消息<span v-if="unreadCount" class="unread-badge" aria-hidden="true">
             {{ unreadCount > MAX_UNREAD_BADGE ? `${MAX_UNREAD_BADGE}+` : unreadCount }}
           </span>
         </RouterLink>
-        <RouterLink v-if="account.canManage && !account.mustChangePassword" class="btn bar-button" to="/admin">门店与账号</RouterLink>
+        <RouterLink v-if="canAdminister && !account.mustChangePassword" class="btn bar-button" to="/admin">门店与账号</RouterLink>
         <button v-if="!account.mustChangePassword && !editingPassword" class="btn bar-button" type="button" :disabled="authBusy" @click="openPasswordForm">修改密码</button>
         <button class="btn bar-button" type="button" :disabled="authBusy" @click="logout">退出登录</button>
       </div>
@@ -288,7 +292,7 @@ onUnmounted(() => {
     </section>
   </main>
 
-  <main v-else class="app-main" :class="{ 'app-mobile': account.role !== 'HQ', 'print-report-main': printReportRoute }">
+  <main v-else class="app-main" :class="{ 'app-mobile': storeMember, 'print-report-main': printReportRoute }">
     <p v-if="authError" class="notice error" role="alert">{{ authError }}</p>
     <RouterView v-slot="{ Component, route }">
       <component
@@ -304,24 +308,24 @@ onUnmounted(() => {
         @refresh-routine="refreshWorkspace(true)"
       />
       <template v-else-if="route.name === 'admin'">
-        <component :is="Component" v-if="account.canManage" @changed="refreshWorkspace" />
+        <component :is="Component" v-if="canAdminister" @changed="refreshWorkspace" />
         <div v-else class="notice error" role="alert">此账号没有管理门店与账号的权限。</div>
       </template>
       <template v-else-if="route.name === 'planning'">
-        <component :is="Component" v-if="account.role === 'HQ'" @changed="refreshWorkspace" />
-        <div v-else class="notice error" role="alert">总部账号可以配置检查模板和计划。</div>
+        <component :is="Component" v-if="planningRole" :role="planningRole" @changed="refreshWorkspace" />
+        <div v-else class="notice error" role="alert">总部账号可以配置检查模板和计划，区域督导可以批量管理片区计划。</div>
       </template>
       <template v-else-if="route.name === 'follow-up'">
-        <component :is="Component" v-if="account.role !== 'STAFF'" :role="account.role" />
+        <component :is="Component" v-if="reportRole" :role="reportRole" />
         <div v-else class="notice error" role="alert">总部和店长可以查看异常跟进。</div>
       </template>
       <template v-else-if="route.name === 'issue-archive' || route.name === 'issue-print-report'">
-        <component :is="Component" v-if="account.role !== 'STAFF'" :key="account.id"
-          :role="route.name === 'issue-archive' ? account.role : undefined" />
+        <component :is="Component" v-if="reportRole" :key="account.id"
+          :role="route.name === 'issue-archive' ? reportRole : undefined" />
         <div v-else class="notice error" role="alert">总部和店长可以查看异常档案与整改报告。</div>
       </template>
       <template v-else-if="route.name === 'weekly-report'">
-        <component :is="Component" v-if="account.role !== 'STAFF'" :role="account.role" />
+        <component :is="Component" v-if="reportRole" :role="reportRole" />
         <div v-else class="notice error" role="alert">总部和店长可以查看门店周报。</div>
       </template>
       <template v-else-if="route.name === 'notifications'">
@@ -329,7 +333,7 @@ onUnmounted(() => {
         <div v-else class="notice error" role="alert">店员和店长可以查看站内消息。</div>
       </template>
       <template v-else-if="route.name === 'issue-report'">
-        <component :is="Component" v-if="account.role !== 'HQ'" :key="account.id" :account="account" @changed="refreshWorkspace" />
+        <component :is="Component" v-if="storeMember" :key="account.id" :account="account" @changed="refreshWorkspace" />
         <div v-else class="notice error" role="alert">店员和店长可以上报本店异常。</div>
       </template>
       <component
@@ -339,7 +343,7 @@ onUnmounted(() => {
         :account-id="account.id"
         @changed="refreshWorkspace"
       />
-      <component :is="Component" v-else :key="route.path" :can-print-report="account.role !== 'STAFF'" @changed="refreshWorkspace" />
+      <component :is="Component" v-else :key="route.path" :can-print-report="!!reportRole" @changed="refreshWorkspace" />
     </RouterView>
   </main>
 </template>

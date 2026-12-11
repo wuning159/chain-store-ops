@@ -16,12 +16,21 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 interface PlanningMapper {
+    String GROUP_SCOPE = """
+        <if test="groupId != null">
+            AND EXISTS (SELECT 1 FROM store_group_members m WHERE m.group_id = #{groupId} AND m.store_id = s.id)
+        </if>
+        """;
+
     @Select("""
+        <script>
         SELECT sh.id, sh.store_id, sh.name FROM store_shifts sh JOIN stores s ON s.id = sh.store_id
         WHERE s.organization_id = #{organizationId}
+        """ + GROUP_SCOPE + """
         ORDER BY sh.store_id, sh.starts_at, sh.id
+        </script>
         """)
-    List<ShiftOption> shifts(String organizationId);
+    List<ShiftOption> shifts(@Param("organizationId") String organizationId, @Param("groupId") String groupId);
 
     @Select("""
         SELECT t.id, v.title, v.version
@@ -76,31 +85,34 @@ interface PlanningMapper {
         SELECT p.id, p.store_id, p.shift_id, p.template_id, COALESCE(r.title, p.title) AS title,
             COALESCE(r.template_version, p.template_version) AS version, p.starts_on, p.inspection_type,
             COALESCE(r.effective_on, p.starts_on) AS revision_starts_on, p.ends_before,
-            p.frequency, p.weekday_mask, p.month_day
+            p.frequency, p.weekday_mask, p.month_day, p.generated_through
         FROM closing_plans p JOIN stores s ON s.id = p.store_id
         LEFT JOIN LATERAL (
             SELECT template_version, title, effective_on FROM closing_plan_revisions
-            WHERE plan_id = p.id AND (p.ends_before IS NULL OR effective_on < p.ends_before)
+            WHERE plan_id = p.id AND (p.ends_before IS NULL OR effective_on &lt; p.ends_before)
             ORDER BY effective_on DESC LIMIT 1
         ) r ON true
         WHERE s.organization_id = #{organizationId}
         """;
 
-    @Select(PLAN_VIEW + "ORDER BY p.starts_on DESC, p.id")
-    List<PlanRow> plans(String organizationId);
+    @Select("<script>" + PLAN_VIEW + GROUP_SCOPE + "ORDER BY p.starts_on DESC, p.id</script>")
+    List<PlanRow> plans(@Param("organizationId") String organizationId, @Param("groupId") String groupId);
 
-    @Select(PLAN_VIEW + "AND p.id = #{id}")
-    PlanRow plan(@Param("organizationId") String organizationId, @Param("id") String id);
+    @Select("<script>" + PLAN_VIEW + GROUP_SCOPE + "AND p.id = #{id}</script>")
+    PlanRow plan(@Param("organizationId") String organizationId, @Param("id") String id, @Param("groupId") String groupId);
 
     @Select("""
+        <script>
         SELECT r.plan_id, r.name, r.starts_at, r.ends_at
         FROM inspection_plan_rounds r
         JOIN closing_plans p ON p.id = r.plan_id
         JOIN stores s ON s.id = p.store_id
         WHERE s.organization_id = #{organizationId}
+        """ + GROUP_SCOPE + """
         ORDER BY r.plan_id, r.round_number
+        </script>
         """)
-    List<RoundRow> rounds(String organizationId);
+    List<RoundRow> rounds(@Param("organizationId") String organizationId, @Param("groupId") String groupId);
 
     @Select("""
         SELECT EXISTS (SELECT 1 FROM closing_plans
@@ -176,7 +188,7 @@ interface PlanningMapper {
 
     record PlanRow(String id, String storeId, String shiftId, String templateId, String title, int version,
                    LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType,
-                   Frequency frequency, int weekdayMask, Integer monthDay) {}
+                   Frequency frequency, int weekdayMask, Integer monthDay, LocalDate generatedThrough) {}
 
     record RoundRow(String planId, String name, LocalTime startsAt, LocalTime endsAt) {
         TimeWindow window() {

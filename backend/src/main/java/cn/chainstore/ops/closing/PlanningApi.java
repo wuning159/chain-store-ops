@@ -4,6 +4,7 @@ import cn.chainstore.ops.closing.ClosingApi.InputType;
 import cn.chainstore.ops.closing.ClosingApi.InspectionType;
 import cn.chainstore.ops.closing.ClosingApi.IssueSeverity;
 import cn.chainstore.ops.closing.RoutineRounds.TimeWindow;
+import cn.chainstore.ops.identity.StoreGroup;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
@@ -23,13 +24,14 @@ final class PlanningApi {
     private static final int MAX_ITEMS = 100;
     private static final int MAX_ID = 64;
     private static final int MAX_UNIT_LENGTH = 16;
+    private static final int MAX_BATCH_SIZE = 50;
     static final int DAYS_PER_WEEK = 7;
     static final int MAX_MONTH_DAY = 31;
 
     private PlanningApi() {}
 
     record Overview(List<StoreOption> stores, List<ShiftOption> shifts, List<TemplateView> templates,
-                    List<PlanView> plans, List<Exemption> exemptions) {}
+                    List<PlanView> plans, List<Exemption> exemptions, List<StoreGroup> groups) {}
 
     enum Frequency { DAILY, WEEKLY, MONTHLY }
     enum ExemptionKind { CLOSED, EXEMPT }
@@ -102,4 +104,21 @@ final class PlanningApi {
     }
 
     record VersionInput(@NotNull(message = "请选择模板版本") @Positive Integer templateVersion) {}
+
+    record BatchPlanInput(@NotBlank(message = "请选择片区") @Size(max = MAX_ID) String groupId,
+                          @NotEmpty(message = "请至少选择一家门店") @Size(max = MAX_BATCH_SIZE, message = "每批最多 50 项")
+                          List<@NotNull @Valid PlanInput> plans) {}
+
+    record VersionTarget(@NotBlank(message = "请选择计划") @Size(max = MAX_ID) String planId,
+                         @NotNull @Positive Integer expectedVersion,
+                         @NotNull LocalDate expectedRevisionStartsOn) {}
+
+    record BatchVersionInput(@NotBlank(message = "请选择片区") @Size(max = MAX_ID) String groupId,
+                             @NotBlank(message = "请选择模板") @Size(max = MAX_ID) String templateId,
+                             @NotNull(message = "请选择模板版本") @Positive Integer templateVersion,
+                             @NotEmpty(message = "请至少选择一个计划") @Size(max = MAX_BATCH_SIZE, message = "每批最多 50 项")
+                             List<@NotNull @Valid VersionTarget> targets) {}
+
+    record BatchPlanResult(List<PlanResult> plans) {}
+    record PlanResult(String planId, String storeId, LocalDate effectiveOn) {}
 }

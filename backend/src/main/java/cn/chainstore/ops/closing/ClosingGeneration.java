@@ -8,11 +8,13 @@ import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Shift;
 import cn.chainstore.ops.identity.Store;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
@@ -44,17 +46,17 @@ class ClosingGeneration implements ApplicationRunner {
 
     @Scheduled(initialDelayString = GENERATION_INTERVAL, fixedDelayString = GENERATION_INTERVAL)
     void generate() {
-        mapper.planTargets().forEach(target -> generatePlan(target.id(), target.organizationId()));
+        mapper.planTargets().forEach(target -> generatePlan(target.id(), target.organizationId(), clock::instant));
     }
 
-    void generatePlan(String planId) {
+    void generatePlan(String planId, Instant at) {
         String organizationId = mapper.planOrganization(planId);
         if (organizationId != null) {
-            generatePlan(planId, organizationId);
+            generatePlan(planId, organizationId, () -> at);
         }
     }
 
-    private void generatePlan(String planId, String organizationId) {
+    private void generatePlan(String planId, String organizationId, Supplier<Instant> clockAt) {
         transactions.executeWithoutResult(status -> {
             // 组织锁保护门店配置和免检日，计划行锁让并发补派按同一进度继续。
             identity.lockOrganizationForBusiness(organizationId);
@@ -63,7 +65,7 @@ class ClosingGeneration implements ApplicationRunner {
                 return;
             }
             Store store = identity.store(plan.storeId());
-            LocalDate today = identity.businessDate(store, clock.instant());
+            LocalDate today = identity.businessDate(store, clockAt.get());
             LocalDate through = plan.endsBefore() != null && !plan.endsBefore().isAfter(today)
                 ? plan.endsBefore().minusDays(1) : today;
             if (plan.nextDate().isAfter(through)) {

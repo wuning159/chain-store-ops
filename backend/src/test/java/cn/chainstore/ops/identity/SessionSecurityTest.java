@@ -130,7 +130,7 @@ class SessionSecurityTest {
 
     private void mockCredentials(String password, boolean mustChangePassword) {
         var credentials = new IdentityMapper.Credentials("night", "org", "north-street", "night", "夜班店员",
-                Role.STAFF, passwordEncoder.encode(password), true, false, mustChangePassword, 3);
+                Role.STAFF, passwordEncoder.encode(password), true, false, mustChangePassword, 3, null);
         when(mapper.findCredentials("night")).thenReturn(credentials);
         when(mapper.findAccount("night")).thenReturn(credentials.account());
     }

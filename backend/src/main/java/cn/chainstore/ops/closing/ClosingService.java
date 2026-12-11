@@ -7,6 +7,8 @@ import cn.chainstore.ops.attachment.AttachmentService;
 import cn.chainstore.ops.closing.ClosingMapper.Check;
 import cn.chainstore.ops.closing.ClosingMapper.Issue;
 import cn.chainstore.ops.closing.ClosingMapper.ReportReplay;
+import cn.chainstore.ops.closing.ClosingMapper.SpotReplay;
+import cn.chainstore.ops.closing.PlanningMapper.TemplateHead;
 import cn.chainstore.ops.identity.Account;
 import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Role;
@@ -31,19 +33,21 @@ import org.springframework.util.StringUtils;
 class ClosingService {
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
     private final ClosingMapper mapper;
+    private final PlanningMapper planning;
     private final IdentityService identity;
     private final AttachmentService attachments;
     private final IssueNoticePublisher notices;
     private final Clock clock;
     private final int issueSlaHours;
 
-    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, IssueNoticePublisher notices,
-                   Clock clock,
+    ClosingService(ClosingMapper mapper, PlanningMapper planning, IdentityService identity,
+                   AttachmentService attachments, IssueNoticePublisher notices, Clock clock,
                    @Value("${chainstore.issue.sla-hours}") int issueSlaHours) {
         if (issueSlaHours < IssueDeadline.MIN_SLA_HOURS || issueSlaHours > IssueDeadline.MAX_SLA_HOURS) {
             throw new IllegalArgumentException("异常处理时限须为 1 至 720 小时");
         }
         this.mapper = mapper;
+        this.planning = planning;
         this.identity = identity;
         this.attachments = attachments;
         this.notices = notices;
@@ -63,7 +67,7 @@ class ClosingService {
         for (var store : stores) {
             boolean includeOpenEarlier = selected.equals(identity.businessDate(store, now.toInstant()));
             for (Check check : mapper.inspections(store.id(), selected)) {
-                boolean eligible = identity.isAssignedToShift(actor, check.storeId(), check.shiftId());
+                boolean eligible = canSubmitCheck(actor, check);
                 if (actor.role() != Role.STAFF || eligible || check.submittedAt() != null) {
                     inspections.add(inspectionSummary(check, eligible, now));
                 }
@@ -82,6 +86,52 @@ class ClosingService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SpotOptions spotOptions(Account actor, String storeId) {
+        requireSpotSupervisor(actor);
+        identity.requireStore(actor, storeId);
+        return new SpotOptions(mapper.reassignmentTargets(storeId));
+    }
+
+    @Transactional
+    public InspectionDetail startSpot(Account actor, SpotRequest request) {
+        requireSpotSupervisor(actor);
+        identity.requireCurrentBusinessActor(actor);
+        Store store = identity.requireStoreForEvidence(actor, request.storeId());
+        // 同一督导的请求串行查重，重试沿用原始抽检快照和责任人。
+        mapper.lockReporter(actor.id());
+        SpotReplay prior = mapper.findSpot(actor.id(), request);
+        if (prior != null) {
+            if (!prior.sameContent()) {
+                throw conflict("同一抽检请求已用于其他内容");
+            }
+            return inspectionDetail(actor, requireInspection(actor, prior.inspectionId()));
+        }
+        if (!eligibleAssignee(store.id(), request.accountId(), request.shiftId())) {
+            throw badRequest("请选择本店有资格处理异常的店员和班次");
+        }
+        TemplateHead version = planning.version(actor.organizationId(), request.templateId(), request.templateVersion());
+        if (version == null) {
+            throw notFound("模板或指定版本不存在");
+        }
+        Shift shift = identity.shift(store.id(), request.shiftId());
+        OffsetDateTime at = now();
+        LocalDate businessDate = identity.businessDate(store, at.toInstant());
+        OffsetDateTime dueAt = businessDate.plusDays(1).atTime(store.businessDayStart())
+            .atZone(ZoneId.of(store.zoneId())).toOffsetDateTime();
+        String id = UUID.randomUUID().toString();
+        if (mapper.createSpot(id, actor.id(), request, version.title(), shift.name(), businessDate, dueAt) == 0) {
+            throw conflict("该模板版本没有可以抽检的检查项");
+        }
+        return inspectionDetail(actor, requireInspection(actor, id));
+    }
+
+    private static void requireSpotSupervisor(Account actor) {
+        if (actor.role() != Role.SUPERVISOR) {
+            throw forbidden("只有区域督导可以发起专项抽检");
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InspectionDetail inspection(Account actor, String id) {
         return inspectionDetail(actor, requireInspection(actor, id));
     }
@@ -90,8 +140,9 @@ class ClosingService {
     public InspectionDetail submitInspection(Account actor, String id, InspectionSubmission request) {
         identity.requireCurrentBusinessActor(actor);
         Check check = requireInspection(actor, id);
-        if (!identity.isAssignedToShift(actor, check.storeId(), check.shiftId())) {
-            throw forbidden("只有该检查班次的店员可以提交");
+        boolean spot = check.inspectionType() == InspectionType.SPOT;
+        if (!canSubmitCheck(actor, check)) {
+            throw forbidden(spot ? "只有发起督导可以提交该抽检" : "只有该检查班次的店员可以提交");
         }
         mapper.lockInspection(id);
         check = requireInspection(actor, id);
@@ -100,6 +151,9 @@ class ClosingService {
         }
         if (isUpcoming(check, now())) {
             throw conflict("本轮巡检尚未开始");
+        }
+        if (spot && !eligibleAssignee(check.storeId(), check.spotAssigneeId(), check.shiftId())) {
+            throw conflict("抽检负责人已失去该班次资格，请重新发起抽检");
         }
 
         List<InspectionItem> items = mapper.items(id);
@@ -126,6 +180,7 @@ class ClosingService {
             .forEach(attachmentId -> attachments.claim(attachmentId, actor, storeId));
 
         OffsetDateTime at = now();
+        String assigneeId = spot ? check.spotAssigneeId() : actor.id();
         requireUpdated(mapper.submitInspection(id, actor.id(), at));
         for (InspectionItem item : items) {
             ItemSubmission submitted = submissions.get(item.id());
@@ -134,7 +189,7 @@ class ClosingService {
                 String issueId = UUID.randomUUID().toString();
                 // 建单采用已派快照的等级和时限，后续模板及人员变动不影响截止时间。
                 int hours = item.issueSlaHours() == null ? issueSlaHours : item.issueSlaHours();
-                mapper.createIssue(issueId, item.id(), null, storeId, actor.id(), check.shiftId(), at.plusHours(hours),
+                mapper.createIssue(issueId, item.id(), null, storeId, assigneeId, check.shiftId(), at.plusHours(hours),
                     item.severity());
                 mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, submitted.note());
             }
@@ -173,9 +228,7 @@ class ClosingService {
         if (actor.role() == Role.STAFF && !actor.id().equals(request.accountId())) {
             throw forbidden("店员上报时只能选择本人");
         }
-        boolean eligible = mapper.reassignmentTargets(storeId).stream()
-            .anyMatch(target -> target.accountId().equals(request.accountId()) && target.shiftId().equals(request.shiftId()));
-        if (!eligible) {
+        if (!eligibleAssignee(storeId, request.accountId(), request.shiftId())) {
             throw badRequest("请选择本店有资格处理异常的店员和班次");
         }
         if (request.attachmentId() != null) {
@@ -198,6 +251,11 @@ class ClosingService {
         if (actor.role() != Role.STAFF && actor.role() != Role.MANAGER) {
             throw forbidden("只有店员和店长可以随手报");
         }
+    }
+
+    private boolean eligibleAssignee(String storeId, String accountId, String shiftId) {
+        return mapper.reassignmentTargets(storeId).stream()
+            .anyMatch(target -> target.accountId().equals(accountId) && target.shiftId().equals(shiftId));
     }
 
     @Transactional
@@ -327,8 +385,14 @@ class ClosingService {
     }
 
     private InspectionDetail inspectionDetail(Account actor, Check check) {
-        var eligible = identity.isAssignedToShift(actor, check.storeId(), check.shiftId());
-        return new InspectionDetail(inspectionSummary(check, eligible, now()), mapper.items(check.id()));
+        return new InspectionDetail(inspectionSummary(check, canSubmitCheck(actor, check), now()), mapper.items(check.id()));
+    }
+
+    private boolean canSubmitCheck(Account actor, Check check) {
+        if (check.inspectionType() == InspectionType.SPOT) {
+            return actor.role() == Role.SUPERVISOR && actor.id().equals(check.spotSupervisorId());
+        }
+        return identity.isAssignedToShift(actor, check.storeId(), check.shiftId());
     }
 
     private InspectionSummary inspectionSummary(Check check, boolean eligible, OffsetDateTime at) {

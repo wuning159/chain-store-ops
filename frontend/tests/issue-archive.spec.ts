@@ -100,7 +100,7 @@ test('总部按营业日和异常条件筛选档案，从原单进入单条整�
   await filters.getByLabel('起始营业日').fill(businessDate)
   await filters.getByLabel('结束营业日').fill(businessDate)
   await filters.getByLabel('处理状态').selectOption('CLOSED')
-  await filters.getByLabel('来源').selectOption('INSPECTION')
+  await filters.getByLabel('来源').selectOption({ label: '检查发现' })
   await filters.getByLabel('异常等级').selectOption('CRITICAL')
   await filters.getByLabel('搜索关键词').fill('  冷冻柜  ')
   await filters.getByRole('button', { name: '查询' }).click()

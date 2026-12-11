@@ -1,8 +1,11 @@
 package cn.chainstore.ops.identity;
 
 import cn.chainstore.ops.common.ApiException;
+import cn.chainstore.ops.identity.IdentityMapper.GroupRow;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -10,6 +13,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 public class IdentityService {
@@ -42,9 +46,26 @@ public class IdentityService {
 
     public Store requireStore(Account account, String storeId) {
         Store store = store(storeId);
-        if (!account.organizationId().equals(store.organizationId())
-                || (account.role() != Role.HQ && !storeId.equals(account.storeId()))) {
+        if (!account.organizationId().equals(store.organizationId())) {
             throw ApiException.notFound("门店不存在");
+        }
+        boolean visible = switch (account.role()) {
+            case HQ -> true;
+            case SUPERVISOR -> mapper.inStoreGroup(account.groupId(), storeId);
+            case MANAGER, STAFF -> storeId.equals(account.storeId());
+        };
+        if (!visible) {
+            throw ApiException.notFound("门店不存在");
+        }
+        return store;
+    }
+
+    /** 保留督导实际参与过的门店，供已提交抽检和照片的历史引用使用。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Store requireStoreForEvidence(Account actor, String storeId) {
+        Store store = requireStore(actor, storeId);
+        if (actor.role() == Role.SUPERVISOR) {
+            mapper.recordStoreParticipation(actor, storeId);
         }
         return store;
     }
@@ -64,10 +85,36 @@ public class IdentityService {
     }
 
     public List<Store> visibleStores(Account account) {
+        if (account.role() == Role.SUPERVISOR) {
+            return mapper.storesInGroup(account.organizationId(), account.groupId());
+        }
         return mapper.selectList(Wrappers.<Store>query()
                 .eq("organization_id", account.organizationId())
                 .eq(account.role() != Role.HQ, "id", account.storeId())
                 .orderByAsc("name", "id"));
+    }
+
+    public List<StoreGroup> visibleGroups(Account actor) {
+        return switch (actor.role()) {
+            case HQ -> mapper.storeGroups(actor.organizationId()).stream().map(this::toGroup).toList();
+            case SUPERVISOR -> List.of(requireGroup(actor, actor.groupId()));
+            case MANAGER, STAFF -> List.of();
+        };
+    }
+
+    public StoreGroup requireGroup(Account actor, String groupId) {
+        if (actor.role() != Role.HQ && (actor.role() != Role.SUPERVISOR || !Objects.equals(groupId, actor.groupId()))) {
+            throw ApiException.notFound("片区不存在");
+        }
+        GroupRow group = mapper.storeGroup(actor.organizationId(), groupId);
+        if (group == null) {
+            throw ApiException.notFound("片区不存在");
+        }
+        return toGroup(group);
+    }
+
+    private StoreGroup toGroup(GroupRow group) {
+        return new StoreGroup(group.id(), group.name(), mapper.groupStoreIds(group.id()));
     }
 
     public Shift shift(String storeId, String shiftId) {

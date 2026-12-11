@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { api, messageFor, type AdminDirectory, type AdminShift, type AdminStore, type AdminUser, type Role } from '../api'
+import { api, messageFor, type AdminDirectory, type AdminShift, type AdminStore, type AdminUser, type Role, type StoreGroup } from '../api'
 
-type Editor = 'store' | 'shift' | 'user' | 'password'
+type Editor = 'store' | 'group' | 'shift' | 'user' | 'password'
 
 const emit = defineEmits<{ changed: [] }>()
-const roleNames: Record<Role, string> = { HQ: '总部', MANAGER: '店长', STAFF: '店员' }
+const roleNames: Record<Role, string> = { HQ: '总部', MANAGER: '店长', STAFF: '店员', SUPERVISOR: '区域督导' }
+const MAX_GROUP_NAME_LENGTH = 100
 const directory = ref<AdminDirectory>()
 const selectedStoreId = ref('')
 const loading = ref(false)
@@ -17,16 +18,19 @@ const dialog = ref<HTMLDialogElement>()
 const editor = ref<Editor>('store')
 const editingId = ref<string>()
 const storeForm = ref({ name: '', zoneId: 'Asia/Shanghai', businessDayStart: '06:00' })
+const groupForm = ref({ name: '', storeIds: [] as string[] })
 const shiftForm = ref({ name: '', startsAt: '', endsAt: '' })
-const userForm = ref({ username: '', displayName: '', role: 'STAFF' as Role, storeId: '', shiftIds: [] as string[], enabled: true, canManage: false })
+const userForm = ref({ username: '', displayName: '', role: 'STAFF' as Role, storeId: '', groupId: '', shiftIds: [] as string[], enabled: true, canManage: false })
 const temporaryPassword = ref('')
 
 const activeStore = computed(() => directory.value?.stores.find(store => store.id === selectedStoreId.value))
 const activeShifts = computed(() => directory.value?.shifts.filter(shift => shift.storeId === selectedStoreId.value) ?? [])
 const memberShifts = computed(() => directory.value?.shifts.filter(shift => shift.storeId === userForm.value.storeId) ?? [])
+const groups = computed(() => directory.value?.groups ?? [])
+const groupByStore = computed(() => new Map(groups.value.flatMap(group => group.storeIds.map(id => [id, group] as const))))
 const dialogTitle = computed(() => {
   if (editor.value === 'password') return '重置密码'
-  const nouns = { store: '门店', shift: '班次', user: '账号' }
+  const nouns = { store: '门店', group: '片区', shift: '班次', user: '账号' }
   return (editingId.value ? '编辑' : '新增') + nouns[editor.value]
 })
 
@@ -36,6 +40,10 @@ function storeName(id: string | null) {
 
 function shiftNames(ids: string[]) {
   return directory.value?.shifts.filter(shift => ids.includes(shift.id)).map(shift => shift.name).join('、') || '—'
+}
+
+function groupName(id: string | null | undefined) {
+  return groups.value.find(group => group.id === id)?.name ?? '—'
 }
 
 function localTime(value: string) {
@@ -72,6 +80,16 @@ function editStore(store?: AdminStore) {
   void open('store', store?.id)
 }
 
+function editGroup(group?: StoreGroup) {
+  groupForm.value = group ? { name: group.name, storeIds: [...group.storeIds] } : { name: '', storeIds: [] }
+  void open('group', group?.id)
+}
+
+function otherGroup(storeId: string) {
+  const group = groupByStore.value.get(storeId)
+  return group?.id === editingId.value ? undefined : group
+}
+
 function editShift(shift?: AdminShift) {
   shiftForm.value = shift
     ? { name: shift.name, startsAt: localTime(shift.startsAt), endsAt: localTime(shift.endsAt) }
@@ -81,9 +99,9 @@ function editShift(shift?: AdminShift) {
 
 function editUser(user?: AdminUser) {
   userForm.value = user
-    ? { ...user, storeId: user.storeId ?? '', shiftIds: [...user.shiftIds] }
+    ? { ...user, storeId: user.storeId ?? '', groupId: user.groupId ?? '', shiftIds: [...user.shiftIds] }
     : { username: '', displayName: '', role: activeStore.value ? 'STAFF' : 'HQ', storeId: selectedStoreId.value,
-      shiftIds: [], enabled: true, canManage: false }
+      groupId: '', shiftIds: [], enabled: true, canManage: false }
   void open('user', user?.id)
 }
 
@@ -94,6 +112,7 @@ function resetUserPassword(user: AdminUser) {
 
 function resetRoleAssignment() {
   userForm.value.shiftIds = []
+  if (userForm.value.role !== 'SUPERVISOR') userForm.value.groupId = ''
   if (userForm.value.role !== 'HQ') userForm.value.canManage = false
 }
 
@@ -117,16 +136,20 @@ async function save() {
       case 'store':
         await api.saveStore(id, storeForm.value)
         break
+      case 'group':
+        await api.saveStoreGroup(id, groupForm.value)
+        break
       case 'shift':
         await api.saveShift(selectedStoreId.value, id, shiftForm.value)
         break
       case 'user': {
-        const { displayName, role, storeId, shiftIds, enabled, canManage, username } = userForm.value
+        const { displayName, role, storeId, groupId, shiftIds, enabled, canManage, username } = userForm.value
         const member = {
           displayName, role,
-          storeId: role === 'HQ' ? null : storeId,
+          storeId: role === 'STAFF' || role === 'MANAGER' ? storeId : null,
           shiftIds: role === 'STAFF' ? shiftIds : [],
           canManage: role === 'HQ' && canManage,
+          ...(role === 'SUPERVISOR' ? { groupId } : {}),
         }
         if (id) await api.updateUser(id, { ...member, enabled })
         else await api.createUser({ ...member, username, password: temporaryPassword.value })
@@ -174,10 +197,11 @@ onMounted(load)
         </div>
         <div v-if="directory.stores.length" class="table-wrap" role="region" aria-label="门店列表" tabindex="0">
           <table>
-            <thead><tr><th scope="col">门店</th><th scope="col">时区</th><th scope="col">营业日切换</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">门店</th><th scope="col">片区</th><th scope="col">时区</th><th scope="col">营业日切换</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="store in directory.stores" :key="store.id">
                 <th scope="row">{{ store.name }}</th>
+                <td>{{ groupByStore.get(store.id)?.name ?? '未归组' }}</td>
                 <td>{{ store.zoneId }}</td>
                 <td class="mono">{{ localTime(store.businessDayStart) }}</td>
                 <td class="row-actions">
@@ -188,6 +212,26 @@ onMounted(load)
           </table>
         </div>
         <p v-else class="empty">尚未添加门店。</p>
+      </section>
+
+      <section class="surface admin-panel" aria-labelledby="group-list-title">
+        <div class="admin-heading">
+          <h2 id="group-list-title">片区</h2>
+          <button class="btn primary" type="button" :disabled="loading" @click="editGroup()">新增片区</button>
+        </div>
+        <div v-if="groups.length" class="table-wrap" role="region" aria-label="片区列表" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">片区</th><th scope="col">所属门店</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="group in groups" :key="group.id">
+                <th scope="row">{{ group.name }}</th>
+                <td>{{ group.storeIds.map(storeName).join('、') || '暂无门店' }}</td>
+                <td><button type="button" class="btn" :disabled="loading" :aria-label="'编辑片区 ' + group.name" @click="editGroup(group)">编辑</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="empty">尚未创建片区。</p>
       </section>
 
       <section v-if="activeStore" class="surface admin-panel" aria-labelledby="shift-list-title">
@@ -223,12 +267,12 @@ onMounted(load)
         </div>
         <div v-if="directory.users.length" class="table-wrap" role="region" aria-label="账号列表" tabindex="0">
           <table>
-            <thead><tr><th scope="col">姓名与账号</th><th scope="col">角色</th><th scope="col">所属门店</th><th scope="col">班次</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">姓名与账号</th><th scope="col">角色</th><th scope="col">门店或片区</th><th scope="col">班次</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="user in directory.users" :key="user.id">
                 <th scope="row">{{ user.displayName }}<small class="mono account-name">{{ user.username }}</small></th>
                 <td>{{ roleNames[user.role] }} <span v-if="user.canManage" class="badge">账号管理员</span></td>
-                <td>{{ storeName(user.storeId) }}</td>
+                <td>{{ user.role === 'SUPERVISOR' ? groupName(user.groupId) : storeName(user.storeId) }}</td>
                 <td>{{ shiftNames(user.shiftIds) }}</td>
                 <td><span class="badge" :class="{ active: user.enabled }">{{ user.enabled ? '启用' : '停用' }}</span></td>
                 <td>
@@ -257,6 +301,19 @@ onMounted(load)
             <label for="admin-business-start">营业日切换时间</label>
             <input id="admin-business-start" v-model="storeForm.businessDayStart" required type="time" step="1">
           </template>
+          <template v-else-if="editor === 'group'">
+            <label for="admin-group-name">片区名称</label>
+            <input id="admin-group-name" v-model.trim="groupForm.name" :maxlength="MAX_GROUP_NAME_LENGTH" required>
+            <fieldset class="member-shifts">
+              <legend>片区门店</legend>
+              <p v-if="!directory?.stores.length" class="field-hint">尚未添加门店。</p>
+              <label v-for="store in directory?.stores" :key="store.id" class="checkbox-row">
+                <input v-model="groupForm.storeIds" type="checkbox" :value="store.id" :disabled="!!otherGroup(store.id)">
+                {{ store.name }}<small v-if="otherGroup(store.id)">已归属{{ otherGroup(store.id)?.name }}</small>
+              </label>
+            </fieldset>
+            <p class="field-hint">取消勾选会将门店移出该片区。</p>
+          </template>
           <template v-else-if="editor === 'shift'">
             <p class="field-hint">{{ activeStore?.name }}</p>
             <label for="admin-shift-name">班次名称</label>
@@ -277,12 +334,20 @@ onMounted(load)
             <select id="admin-role" v-model="userForm.role" @change="resetRoleAssignment">
               <option v-for="(label, role) in roleNames" :key="role" :value="role">{{ label }}</option>
             </select>
-            <template v-if="userForm.role !== 'HQ'">
+            <template v-if="userForm.role === 'MANAGER' || userForm.role === 'STAFF'">
               <label for="admin-member-store">所属门店</label>
               <select id="admin-member-store" v-model="userForm.storeId" required @change="userForm.shiftIds = []">
                 <option disabled value="">选择门店</option>
                 <option v-for="store in directory?.stores" :key="store.id" :value="store.id">{{ store.name }}</option>
               </select>
+            </template>
+            <template v-else-if="userForm.role === 'SUPERVISOR'">
+              <label for="admin-member-group">所属片区</label>
+              <select id="admin-member-group" v-model="userForm.groupId" required>
+                <option disabled value="">选择片区</option>
+                <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
+              </select>
+              <p v-if="!groups.length" class="field-hint">请先新增片区。</p>
             </template>
             <fieldset v-if="userForm.role === 'STAFF'" class="member-shifts">
               <legend>分配班次</legend>

@@ -1,7 +1,6 @@
 package cn.chainstore.ops.identity;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import org.apache.ibatis.annotations.AutomapConstructor;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -14,17 +13,48 @@ import java.util.List;
 interface IdentityMapper extends BaseMapper<Store> {
     @Select("""
             SELECT id, organization_id, store_id, username, display_name, role, password_hash,
-                   enabled, can_manage, must_change_password, session_version
+                   enabled, can_manage, must_change_password, session_version, group_id
             FROM accounts WHERE username = #{username}
             """)
     Credentials findCredentials(@Param("username") String username);
 
     @Select("""
             SELECT id, organization_id, store_id, username, display_name, role,
-                   enabled, can_manage, must_change_password, session_version
+                   enabled, can_manage, must_change_password, session_version, group_id
             FROM accounts WHERE id = #{id}
             """)
     Account findAccount(@Param("id") String id);
+
+    @Select("""
+            SELECT EXISTS (
+                SELECT 1 FROM store_group_members WHERE group_id = #{groupId} AND store_id = #{storeId}
+            )
+            """)
+    boolean inStoreGroup(@Param("groupId") String groupId, @Param("storeId") String storeId);
+
+    @Select("""
+            SELECT s.* FROM stores s JOIN store_group_members m ON m.store_id = s.id
+            WHERE m.organization_id = #{organizationId} AND m.group_id = #{groupId}
+            ORDER BY s.name, s.id
+            """)
+    List<Store> storesInGroup(@Param("organizationId") String organizationId, @Param("groupId") String groupId);
+
+    @Select("""
+            SELECT id, name FROM store_groups WHERE organization_id = #{organizationId} ORDER BY name, id
+            """)
+    List<GroupRow> storeGroups(String organizationId);
+
+    @Select("SELECT id, name FROM store_groups WHERE organization_id = #{organizationId} AND id = #{id}")
+    GroupRow storeGroup(@Param("organizationId") String organizationId, @Param("id") String id);
+
+    @Select("SELECT store_id FROM store_group_members WHERE group_id = #{groupId} ORDER BY store_id")
+    List<String> groupStoreIds(String groupId);
+
+    @Insert("""
+            INSERT INTO account_store_history (account_id, store_id, organization_id)
+            VALUES (#{actor.id}, #{storeId}, #{actor.organizationId}) ON CONFLICT DO NOTHING
+            """)
+    void recordStoreParticipation(@Param("actor") Account actor, @Param("storeId") String storeId);
 
     @Select("SELECT id FROM organizations WHERE id = #{organizationId} FOR SHARE")
     String lockOrganizationForBusiness(@Param("organizationId") String organizationId);
@@ -86,10 +116,10 @@ interface IdentityMapper extends BaseMapper<Store> {
 
     @Insert("""
             INSERT INTO accounts(id, organization_id, store_id, username, display_name, role, password_hash,
-                                 enabled, can_manage, must_change_password, session_version)
+                                 enabled, can_manage, must_change_password, session_version, group_id)
             VALUES (#{account.id}, #{account.organizationId}, #{account.storeId}, #{account.username},
                     #{account.displayName}, #{account.role}, #{passwordHash}, #{account.enabled},
-                    #{account.canManage}, #{account.mustChangePassword}, #{account.sessionVersion})
+                    #{account.canManage}, #{account.mustChangePassword}, #{account.sessionVersion}, #{account.groupId})
             ON CONFLICT (id) DO NOTHING
             """)
     void seedAccount(@Param("account") Account account, @Param("passwordHash") String passwordHash);
@@ -101,20 +131,14 @@ interface IdentityMapper extends BaseMapper<Store> {
     void seedStaffShift(@Param("accountId") String accountId, @Param("storeId") String storeId,
                         @Param("shiftId") String shiftId);
 
+    record GroupRow(String id, String name) {}
+
     record Credentials(String id, String organizationId, String storeId, String username, String displayName,
                        Role role, String passwordHash, boolean enabled, boolean canManage, boolean mustChangePassword,
-                       long sessionVersion) {
-        @AutomapConstructor
-        public Credentials {}
-
-        Credentials(String id, String organizationId, String storeId, String username, String displayName,
-                    Role role, String passwordHash) {
-            this(id, organizationId, storeId, username, displayName, role, passwordHash, true, false, false, 0);
-        }
-
+                       long sessionVersion, String groupId) {
         Account account() {
             return new Account(id, organizationId, storeId, username, displayName, role, enabled, canManage,
-                    mustChangePassword, sessionVersion);
+                    mustChangePassword, sessionVersion, groupId);
         }
     }
 }

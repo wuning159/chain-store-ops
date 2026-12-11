@@ -69,9 +69,34 @@
 
     <sql id="inspectionQuery">
         SELECT i.id, i.store_id, s.name AS store_name, s.zone_id AS store_zone_id, i.shift_id, i.shift_name, i.title,
-               i.business_date, i.inspection_type, i.round_number, i.round_name, i.available_at, i.due_at, i.submitted_at
+               i.business_date, i.inspection_type, i.round_number, i.round_name, i.available_at, i.due_at, i.submitted_at,
+               i.spot_supervisor_id, i.spot_assignee_id
         FROM inspections i JOIN stores s ON s.id = i.store_id
     </sql>
+    <select id="findSpot" resultType="cn.chainstore.ops.closing.ClosingMapper$SpotReplay">
+        SELECT i.id AS inspection_id, i.store_id = #{request.storeId} AND i.spot_template_id = #{request.templateId}
+               AND i.template_version = #{request.templateVersion} AND i.spot_assignee_id = #{request.accountId}
+               AND i.shift_id = #{request.shiftId} AS same_content
+        FROM inspections i WHERE i.inspection_type = 'SPOT' AND i.spot_supervisor_id = #{supervisorId}
+            AND i.spot_request_id = #{request.requestId}::uuid
+    </select>
+    <insert id="createSpot">
+        WITH generated AS (
+            INSERT INTO inspections (id, store_id, shift_id, business_date, title, shift_name, template_version,
+                                     due_at, inspection_type, spot_request_id, spot_supervisor_id, spot_assignee_id,
+                                     spot_template_id)
+            VALUES (#{id}, #{request.storeId}, #{request.shiftId}, #{businessDate}, #{title}, #{shiftName},
+                    #{request.templateVersion}, #{dueAt}, 'SPOT', #{request.requestId}::uuid, #{supervisorId},
+                    #{request.accountId}, #{request.templateId})
+            RETURNING id, store_id, spot_template_id, template_version
+        )
+        INSERT INTO inspection_items (id, inspection_id, store_id, position, title, area, creates_issue, requires_photo_on_failure,
+                                      input_type, unit, min_value, max_value, allow_not_applicable, severity, issue_sla_hours)
+        SELECT i.id || '-' || t.position, i.id, i.store_id, t.position, t.title, t.area, t.creates_issue,
+               t.requires_photo_on_failure, t.input_type, t.unit, t.min_value, t.max_value, t.allow_not_applicable,
+               t.severity, t.issue_sla_hours
+        FROM generated i JOIN closing_template_items t ON t.template_id = i.spot_template_id AND t.version = i.template_version
+    </insert>
     <select id="inspections" resultType="cn.chainstore.ops.closing.ClosingMapper$Check">
         <include refid="inspectionQuery"/>
         WHERE i.store_id = #{storeId} AND i.business_date = #{date}

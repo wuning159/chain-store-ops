@@ -46,9 +46,9 @@ public class AttachmentService {
     @Transactional
     public Attachment upload(Account actor, String storeId, MultipartFile file) {
         identities.requireCurrentBusinessActor(actor);
-        identities.requireStore(actor, storeId);
-        if (actor.role() != Role.STAFF && actor.role() != Role.MANAGER) {
-            throw ApiException.forbidden("只有店员和店长可以上传现场照片");
+        identities.requireStoreForEvidence(actor, storeId);
+        if (actor.role() != Role.STAFF && actor.role() != Role.MANAGER && actor.role() != Role.SUPERVISOR) {
+            throw ApiException.forbidden("只有店员、店长和区域督导可以上传现场照片");
         }
         if (file.isEmpty() || file.getSize() > MAX_BYTES) {
             throw ApiException.badRequest("请选择一张不超过 10 MiB 的照片");

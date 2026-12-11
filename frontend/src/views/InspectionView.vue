@@ -223,7 +223,7 @@ onUnmounted(() => {
     <template v-if="inspection">
       <header class="page-heading inspection-heading">
         <div>
-          <p class="eyebrow">{{ inspectionTypeName(inspection.inspectionType) }}<template v-if="inspection.roundName"> · {{ inspection.roundName }}</template> · {{ inspection.storeName }} · {{ inspection.businessDate }} · {{ inspection.shiftName }}</p>
+          <p class="eyebrow">{{ inspectionTypeName(inspection.inspectionType) }}<template v-if="inspection.roundName"> · {{ inspection.roundName }}</template> · {{ inspection.storeName }} · {{ inspection.businessDate }} · <template v-if="inspection.inspectionType === 'SPOT'">整改班次 </template>{{ inspection.shiftName }}</p>
           <h1>{{ inspection.title }}</h1>
           <p v-if="inspection.availableAt" class="inspection-time">{{ inspectionWindow(inspection) }}</p>
           <p v-if="inspection.submittedAt" class="inspection-time">提交于 {{ formatDateTime(inspection.submittedAt, inspection.storeZoneId) }}</p>

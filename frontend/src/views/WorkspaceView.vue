@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Account, InspectionSummary, IssueSummary, Workspace } from '../api'
-import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow, issueStatus } from '../presentation'
+import SpotInspectionStart from '../components/SpotInspectionStart.vue'
+import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow, ISSUE_SOURCE_NAMES, issueStatus } from '../presentation'
 
 const props = defineProps<{
   account: Account
@@ -23,6 +24,8 @@ type BoardFilter = 'all' | 'unsubmitted' | 'open' | 'review'
 const boardFilter = ref<BoardFilter>('all')
 const storeId = ref('')
 const isHq = computed(() => props.account.role === 'HQ')
+const isSupervisor = computed(() => props.account.role === 'SUPERVISOR')
+const multiStore = computed(() => isHq.value || isSupervisor.value)
 const isManager = computed(() => props.account.role === 'MANAGER')
 const inspections = computed(() => props.workspace?.inspections ?? [])
 const issues = computed(() => props.workspace?.issues ?? [])
@@ -119,25 +122,27 @@ function changeDate(event: Event) {
 </script>
 
 <template>
-  <section class="workspace" :aria-label="isHq ? '总部运营看板' : '门店工作台'">
-    <header class="page-heading workspace-heading" :class="{ 'mobile-heading': !isHq }">
+  <section class="workspace" :aria-label="isHq ? '总部运营看板' : isSupervisor ? '区域督导工作台' : '门店工作台'">
+    <header class="page-heading workspace-heading" :class="{ 'mobile-heading': !multiStore }">
       <div>
-        <p class="eyebrow">{{ isHq ? '总部工作台' : singleStoreName || '门店工作台' }}</p>
-        <h1>{{ isHq ? '连锁门店每日运营看板' : isManager ? (businessDate ? '本店检查' : '本店今日') : '本班待办' }}</h1>
-        <p v-if="!isHq" class="muted workspace-subtitle">
+        <p v-if="!isSupervisor" class="eyebrow">{{ isHq ? '总部工作台' : singleStoreName || '门店工作台' }}</p>
+        <h1>{{ isHq ? '连锁门店每日运营看板' : isSupervisor ? '区域督导工作台' : isManager ? (businessDate ? '本店检查' : '本店今日') : '本班待办' }}</h1>
+        <p v-if="!multiStore" class="muted workspace-subtitle">
           {{ account.displayName }}<template v-if="workspace"> · 营业日 {{ workspace.businessDate }}</template>
         </p>
       </div>
-      <RouterLink v-if="!isHq" class="btn primary" to="/issues/report">随手报异常</RouterLink>
-      <div v-if="isHq || isManager" class="workspace-filters">
+      <RouterLink v-if="!multiStore" class="btn primary" to="/issues/report">随手报异常</RouterLink>
+      <SpotInspectionStart v-if="isSupervisor" :account-id="account.id" :stores="stores" :selected-store-id="storeId"
+        @started="emit('refresh')" />
+      <div v-if="multiStore || isManager" class="workspace-filters">
         <label class="workspace-filter">
           <span>营业日</span>
           <input type="date" :value="businessDate || workspace?.businessDate || ''" @change="changeDate" />
         </label>
-        <label v-if="isHq" class="workspace-filter">
+        <label v-if="multiStore" class="workspace-filter">
           <span>门店</span>
           <select v-model="storeId">
-            <option value="">全部门店</option>
+            <option value="">{{ isHq ? '全部门店' : '本片区门店' }}</option>
             <option v-for="store in stores" :key="store.id" :value="store.id">{{ store.name }}</option>
           </select>
         </label>
@@ -152,7 +157,7 @@ function changeDate(event: Event) {
     <p v-if="loading" class="surface empty" role="status">正在加载工作台…</p>
 
     <template v-else-if="workspace">
-      <template v-if="isHq">
+      <template v-if="multiStore">
         <div class="workspace-metrics" role="group" aria-label="按门店状态筛选">
           <button
             v-for="metric in metrics"
@@ -206,7 +211,7 @@ function changeDate(event: Event) {
                           <RouterLink class="record-title" :to="`/issues/${encodeURIComponent(issue.id)}`">
                             <span class="record-code">{{ issue.code }}</span> {{ issue.title }}
                           </RouterLink>
-                          <span class="muted">{{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }} · {{ issue.assignee?.displayName || '未分配' }} · 原营业日 {{ issue.businessDate }}</span>
+                          <span class="muted">{{ ISSUE_SOURCE_NAMES[issue.source] }} · {{ issue.assignee?.displayName || '未分配' }} · 原营业日 {{ issue.businessDate }}</span>
                         </div>
                         <span class="badge workspace-badge" :data-tone="issueTone(issue)">{{ issueStatus(issue) }}</span>
                       </li>
@@ -241,7 +246,7 @@ function changeDate(event: Event) {
               <h3>{{ issue.title }}</h3>
               <div class="muted mobile-meta">
                 <span v-if="!singleStoreName">{{ issue.storeName }}</span>
-                <span>{{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }}</span>
+                <span>{{ ISSUE_SOURCE_NAMES[issue.source] }}</span>
                 <span>负责人 {{ issue.assignee?.displayName || '未分配' }}</span>
                 <span>原营业日 {{ issue.businessDate }}</span>
               </div>

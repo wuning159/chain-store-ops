@@ -81,7 +81,7 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
   await dialog.getByRole('button', { name: '保存模板' }).click()
   await expect(page.getByRole('region', { name: '模板列表' }).getByRole('row', { name: /门店闭店.*第 1 版/ })).toBeVisible()
 
-  await page.getByRole('button', { name: '发布计划' }).click()
+  await page.getByRole('button', { name: '发布计划', exact: true }).click()
   await dialog.getByLabel('门店', { exact: true }).selectOption('south')
   await expect(dialog.getByRole('option', { name: '北街晚班' })).toHaveCount(0)
   await expect(dialog.getByLabel('执行班次')).toHaveValue('south-night')
@@ -232,7 +232,7 @@ test('同一张模板可发布开店计划，店员从当班待办提交开店�
   })
 
   await page.goto('/planning')
-  await page.getByRole('button', { name: '发布计划' }).click()
+  await page.getByRole('button', { name: '发布计划', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByLabel('检查类型')).toHaveValue('CLOSING')
   await dialog.getByLabel('检查类型').selectOption('OPENING')
@@ -327,7 +327,7 @@ test('总部为同一营业日发布多轮巡检，店员到点后可以填报',
   })
 
   await page.goto('/planning')
-  await page.getByRole('button', { name: '发布计划' }).click()
+  await page.getByRole('button', { name: '发布计划', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('检查类型').selectOption('ROUTINE')
   await dialog.getByRole('button', { name: '添加轮次' }).click()
@@ -403,7 +403,7 @@ test('总部发布每周和每月的检查计划', async ({ page }) => {
   await page.goto('/planning')
   const dialog = page.getByRole('dialog')
   const plans = page.getByRole('region', { name: '计划列表' })
-  await page.getByRole('button', { name: '发布计划' }).click()
+  await page.getByRole('button', { name: '发布计划', exact: true }).click()
   await expect(dialog.getByLabel('派单周期')).toHaveValue('DAILY')
   await dialog.getByLabel('派单周期').selectOption('WEEKLY')
   await dialog.getByRole('button', { name: '确认' }).click()
@@ -413,7 +413,7 @@ test('总部发布每周和每月的检查计划', async ({ page }) => {
   await dialog.getByRole('button', { name: '确认' }).click()
   await expect(plans.getByRole('row', { name: /北街店/ })).toContainText('每周一、四')
 
-  await page.getByRole('button', { name: '发布计划' }).click()
+  await page.getByRole('button', { name: '发布计划', exact: true }).click()
   await dialog.getByLabel('门店', { exact: true }).selectOption('south')
   await dialog.getByLabel('派单周期').selectOption('WEEKLY')
   await dialog.getByLabel('周一', { exact: true }).check()

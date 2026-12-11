@@ -5,7 +5,7 @@ const accounts = {
   HQ: { id: 'hq', username: 'hq', displayName: '运营总部', role: 'HQ' },
   MANAGER: { id: 'manager', username: 'manager', displayName: '周明', role: 'MANAGER' },
   STAFF: { id: 'staff', username: 'night', displayName: '林晓', role: 'STAFF' },
-} satisfies Record<Account['role'], Account>
+} satisfies Record<Exclude<Account['role'], 'SUPERVISOR'>, Account>
 const north = { id: 'north', name: '北街店' }
 const south = { id: 'south', name: '南街店' }
 const empty = { onTimeCount: 0, lateCount: 0, missedCount: 0, pendingCount: 0, issueCount: 0, openIssueCount: 0, adHocIssueCount: 0, openAdHocIssueCount: 0 }
@@ -34,7 +34,7 @@ const issue: IssueDetail = {
   handover: null, handoverTargets: [], attempts: [], timeline: [],
 }
 
-async function mockReport(page: Page, role: Account['role'], response?: (url: URL) => WeeklyReport) {
+async function mockReport(page: Page, role: keyof typeof accounts, response?: (url: URL) => WeeklyReport) {
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
     switch (url.pathname) {

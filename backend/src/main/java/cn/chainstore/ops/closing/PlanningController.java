@@ -54,6 +54,18 @@ class PlanningController {
         service.createPlan(actor, input);
     }
 
+    @PostMapping("/plans/batch")
+    BatchPlanResult publishBatch(@AuthenticationPrincipal(expression = "account") Account actor,
+                                 @Valid @RequestBody BatchPlanInput input) {
+        return service.createBatch(actor, input);
+    }
+
+    @PutMapping("/plans/batch/version")
+    BatchPlanResult switchBatchVersion(@AuthenticationPrincipal(expression = "account") Account actor,
+                                       @Valid @RequestBody BatchVersionInput input) {
+        return service.switchBatchVersion(actor, input);
+    }
+
     @PutMapping("/plans/{id}/version")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void switchVersion(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,

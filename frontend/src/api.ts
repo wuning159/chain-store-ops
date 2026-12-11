@@ -1,5 +1,5 @@
-export type Role = 'HQ' | 'MANAGER' | 'STAFF'
-export type InspectionType = 'OPENING' | 'CLOSING' | 'ROUTINE'
+export type Role = 'HQ' | 'MANAGER' | 'STAFF' | 'SUPERVISOR'
+export type InspectionType = 'OPENING' | 'CLOSING' | 'ROUTINE' | 'SPOT'
 export type InspectionStatus = 'UPCOMING' | 'PENDING' | 'OVERDUE' | 'SUBMITTED'
 export type InspectionResult = 'PASS' | 'FAIL' | 'NOT_APPLICABLE'
 export type IssueSeverity = 'NORMAL' | 'HIGH' | 'CRITICAL'
@@ -16,6 +16,7 @@ export interface Account extends Actor {
   mustChangePassword?: boolean
 }
 export interface Store { id: string; name: string }
+export interface StoreGroup { id: string; name: string; storeIds: string[] }
 export interface Attachment { id: string; fileName: string; contentType: string; size: number }
 
 export interface StoreFields { name: string; zoneId: string; businessDayStart: string }
@@ -26,11 +27,12 @@ export interface MemberFields {
   displayName: string
   role: Role
   storeId: string | null
+  groupId?: string | null
   shiftIds: string[]
   canManage: boolean
 }
 export interface AdminUser extends MemberFields { id: string; username: string; enabled: boolean }
-export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; users: AdminUser[] }
+export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; users: AdminUser[]; groups?: StoreGroup[] }
 
 export interface ChecklistItem {
   title: string
@@ -55,7 +57,7 @@ export interface PlanFields {
   storeId: string
   shiftId: string
   startsOn: string
-  inspectionType: InspectionType
+  inspectionType: Exclude<InspectionType, 'SPOT'>
   frequency: PlanFrequency
   weekdays: number[]
   monthDay: number | null
@@ -80,7 +82,11 @@ export interface PlanningWorkspace {
   templates: ChecklistTemplate[]
   plans: ChecklistPlan[]
   exemptions: StoreExemption[]
+  groups?: StoreGroup[]
 }
+
+export interface PlanBatchResult { plans: { planId: string; storeId: string; effectiveOn: string }[] }
+export interface PlanVersionTarget { planId: string; expectedVersion: number; expectedRevisionStartsOn: string }
 
 export interface InspectionSummary {
   id: string
@@ -233,6 +239,9 @@ export interface Handover {
 export interface ReassignmentTarget { accountId: string; displayName: string; shiftId: string; shiftName: string }
 
 export interface ReportTargets { storeId: string; targets: ReassignmentTarget[] }
+export interface SpotInspectionRequest {
+  requestId: string; storeId: string; templateId: string; templateVersion: number; accountId: string; shiftId: string
+}
 export interface IssueReport {
   requestId: string; title: string; area: string; note: string; attachmentId: string | null; accountId: string; shiftId: string
 }
@@ -361,6 +370,16 @@ const exemptionPath = ({ storeId, businessDate }: StoreExemption) =>
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}/content`
 
+export function createRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  // 局域网 HTTP 下没有 randomUUID，仍可用浏览器安全随机数生成 v4 UUID。
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
 export const api = {
   csrf: renewCsrf,
   session: () => request<Account>('/session'),
@@ -373,6 +392,9 @@ export const api = {
   directory: () => request<AdminDirectory>('/admin'),
   saveStore: (id: string | undefined, body: StoreFields) =>
     id ? write<void>(storePath(id), 'PUT', body) : write<void>('/admin/stores', 'POST', body),
+  saveStoreGroup: (id: string | undefined, body: Omit<StoreGroup, 'id'>) => id
+    ? write<void>(`/admin/store-groups/${encodeURIComponent(id)}`, 'PUT', body)
+    : write<void>('/admin/store-groups', 'POST', body),
   saveShift: (storeId: string, id: string | undefined, body: ShiftFields) => {
     const path = `${storePath(storeId)}/shifts`
     return id ? write<void>(`${path}/${encodeURIComponent(id)}`, 'PUT', body) : write<void>(path, 'POST', body)
@@ -383,11 +405,15 @@ export const api = {
     write<void>(userPath(id), 'PUT', body),
   resetPassword: (id: string, password: string) =>
     write<void>(`${userPath(id)}/password`, 'POST', { password }),
-  planning: () => request<PlanningWorkspace>('/planning'),
+  planning: (signal?: AbortSignal) => request<PlanningWorkspace>('/planning', { signal }),
   createChecklist: (body: ChecklistFields) => write<void>('/planning/templates', 'POST', body),
   reviseChecklist: (id: string, body: ChecklistFields & { expectedVersion: number }) =>
     write<void>(`/planning/templates/${encodeURIComponent(id)}`, 'PUT', body),
   publishPlan: (body: PlanFields) => write<void>('/planning/plans', 'POST', body),
+  publishPlanBatch: (body: { groupId: string; plans: PlanFields[] }) =>
+    write<PlanBatchResult>('/planning/plans/batch', 'POST', body),
+  updatePlanVersionBatch: (body: { groupId: string; templateId: string; templateVersion: number; targets: PlanVersionTarget[] }) =>
+    write<PlanBatchResult>('/planning/plans/batch/version', 'PUT', body),
   updatePlanVersion: (id: string, templateVersion: number) =>
     write<void>(`/planning/plans/${encodeURIComponent(id)}/version`, 'PUT', { templateVersion }),
   stopPlan: (id: string) => write<void>(`/planning/plans/${encodeURIComponent(id)}/stop`, 'POST'),
@@ -424,6 +450,11 @@ export const api = {
   readNotification: (id: string) => write<void>(`/notifications/${encodeURIComponent(id)}/read`, 'POST'),
   readAllNotifications: () => write<void>('/notifications/read-all', 'POST'),
   inspection: (id: string) => request<InspectionDetail>(inspectionPath(id)),
+  spotInspectionOptions: (storeId: string, signal: AbortSignal) => request<Pick<ReportTargets, 'targets'>>(
+    `/spot-inspections/options?${new URLSearchParams({ storeId })}`, { signal },
+  ),
+  startSpotInspection: (body: SpotInspectionRequest, accountId: string, onSend: () => void) =>
+    write<InspectionDetail>('/spot-inspections', 'POST', body, accountId, onSend),
   submitInspection: (id: string, body: InspectionSubmission, accountId: string) =>
     write<InspectionDetail>(`${inspectionPath(id)}/submit`, 'POST', body, accountId),
   upload: (storeId: string, file: File, accountId?: string) => {

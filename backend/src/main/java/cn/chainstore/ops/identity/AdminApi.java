@@ -14,10 +14,13 @@ final class AdminApi {
 
     private AdminApi() {}
 
-    record Overview(List<Store> stores, List<Shift> shifts, List<UserView> users) {}
+    record Overview(List<Store> stores, List<Shift> shifts, List<UserView> users, List<StoreGroup> groups) {}
 
     record UserView(String id, String username, String displayName, Role role, String storeId,
-                    List<String> shiftIds, boolean enabled, boolean canManage) {}
+                    List<String> shiftIds, boolean enabled, boolean canManage, String groupId) {}
+
+    record GroupInput(@NotBlank(message = "请输入片区名称") @Size(max = MAX_NAME_LENGTH) String name,
+                      @NotNull List<@NotBlank @Size(max = 64) String> storeIds) {}
 
     record StoreInput(@NotBlank(message = "请输入门店名称") @Size(max = MAX_NAME_LENGTH) String name,
                       @NotBlank(message = "请选择门店时区") @Size(max = MAX_NAME_LENGTH) String zoneId,
@@ -31,13 +34,13 @@ final class AdminApi {
                       @NotBlank(message = "请输入姓名") @Size(max = MAX_NAME_LENGTH) String displayName,
                       @NotNull(message = "请选择角色") Role role, @Size(max = 64) String storeId,
                       @NotNull @Size(max = 100) List<@NotBlank @Size(max = 64) String> shiftIds,
-                      @NotBlank(message = "请输入临时密码") String password, Boolean canManage) {}
+                      @NotBlank(message = "请输入临时密码") String password, Boolean canManage, @Size(max = 64) String groupId) {}
 
     record UpdateUser(@NotBlank(message = "请输入姓名") @Size(max = MAX_NAME_LENGTH) String displayName,
                       @NotNull(message = "请选择角色") Role role, @Size(max = 64) String storeId,
                       @NotNull @Size(max = 100) List<@NotBlank @Size(max = 64) String> shiftIds,
                       @NotNull(message = "请选择账号状态") Boolean enabled,
-                      @NotNull(message = "请选择是否授予账号管理权限") Boolean canManage) {}
+                      @NotNull(message = "请选择是否授予账号管理权限") Boolean canManage, @Size(max = 64) String groupId) {}
 
     record ResetPassword(@NotBlank(message = "请输入临时密码") String password) {}
 }
