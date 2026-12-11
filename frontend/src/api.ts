@@ -35,6 +35,7 @@ export interface ChecklistItem { title: string; area: string; createsIssue: bool
 export interface ChecklistFields { title: string; items: ChecklistItem[] }
 export interface ChecklistTemplate extends ChecklistFields { id: string; version: number }
 export interface RoutineRound { name: string; startsAt: string; endsAt: string }
+export type PlanFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY'
 export interface PlanFields {
   templateId: string
   templateVersion: number
@@ -42,6 +43,9 @@ export interface PlanFields {
   shiftId: string
   startsOn: string
   inspectionType: InspectionType
+  frequency: PlanFrequency
+  weekdays: number[]
+  monthDay: number | null
   rounds?: RoutineRound[]
 }
 export interface ChecklistPlan extends Omit<PlanFields, 'templateId' | 'templateVersion'> {
@@ -52,11 +56,17 @@ export interface ChecklistPlan extends Omit<PlanFields, 'templateId' | 'template
   revisionStartsOn: string
   endsBefore: string | null
 }
+export interface StoreExemption {
+  storeId: string
+  businessDate: string
+  kind: 'CLOSED' | 'EXEMPT'
+}
 export interface PlanningWorkspace {
   stores: (Store & { businessDate: string })[]
   shifts: { id: string; storeId: string; name: string }[]
   templates: ChecklistTemplate[]
   plans: ChecklistPlan[]
+  exemptions: StoreExemption[]
 }
 
 export interface InspectionSummary {
@@ -316,6 +326,8 @@ const inspectionPath = (id: string) => `/inspections/${encodeURIComponent(id)}`
 const issuePath = (id: string) => `/issues/${encodeURIComponent(id)}`
 const storePath = (id: string) => `/admin/stores/${encodeURIComponent(id)}`
 const userPath = (id: string) => `/admin/users/${encodeURIComponent(id)}`
+const exemptionPath = ({ storeId, businessDate }: StoreExemption) =>
+  `/planning/stores/${encodeURIComponent(storeId)}/exemptions/${encodeURIComponent(businessDate)}`
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}/content`
 
@@ -349,6 +361,8 @@ export const api = {
   updatePlanVersion: (id: string, templateVersion: number) =>
     write<void>(`/planning/plans/${encodeURIComponent(id)}/version`, 'PUT', { templateVersion }),
   stopPlan: (id: string) => write<void>(`/planning/plans/${encodeURIComponent(id)}/stop`, 'POST'),
+  saveExemption: (entry: StoreExemption) => write<void>(exemptionPath(entry), 'PUT', { kind: entry.kind }),
+  removeExemption: (entry: StoreExemption) => write<void>(exemptionPath(entry), 'DELETE'),
   workspace: (businessDate: string, signal: AbortSignal) => request<Workspace>(
     businessDate ? `/workspace?${new URLSearchParams({ businessDate })}` : '/workspace', { signal },
   ),

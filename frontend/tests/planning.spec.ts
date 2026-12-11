@@ -6,6 +6,7 @@ const csrf = { token: 'test-csrf', headerName: 'X-CSRF-TOKEN' }
 const businessDate = '2026-12-10'
 const tomorrow = '2026-12-11'
 const workspace = { businessDate, stores: [], inspections: [], issues: [] }
+const daily = { frequency: 'DAILY' as const, weekdays: [], monthDay: null }
 
 test('总部可为新店发布检查计划，并安排使用新版和停用', async ({ page }) => {
   const planning: PlanningWorkspace = {
@@ -13,6 +14,7 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
     shifts: [{ id: 'north-night', storeId: 'north', name: '北街晚班' }, { id: 'south-night', storeId: 'south', name: '南街晚班' }],
     templates: [],
     plans: [],
+    exemptions: [],
   }
   const item = { title: '检查冷柜温度', area: '后厨', createsIssue: true, requiresPhotoOnFailure: true }
 
@@ -38,12 +40,12 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
         expect(method).toBe('POST')
         expect(request.postDataJSON()).toEqual({
           templateId: 'closing', templateVersion: 1, storeId: 'south', shiftId: 'south-night', startsOn: businessDate,
-          inspectionType: 'CLOSING',
+          inspectionType: 'CLOSING', ...daily,
         })
         planning.plans.push({
           id: 'south-closing', templateId: 'closing', title: '门店闭店', version: 1, storeId: 'south',
           shiftId: 'south-night', startsOn: businessDate, revisionStartsOn: businessDate, endsBefore: null,
-          inspectionType: 'CLOSING',
+          inspectionType: 'CLOSING', ...daily,
         })
         break
       case '/api/planning/templates/closing':
@@ -87,6 +89,7 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
 
   const plan = page.getByRole('region', { name: '计划列表' }).getByRole('row', { name: /门店闭店/ })
   await expect(plan).toContainText('执行中')
+  await expect(plan.getByRole('cell', { name: /每日/ })).toBeVisible()
   await expect(plan.getByRole('cell', { name: '闭店检查', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '编辑模板 门店闭店' }).click()
   await dialog.getByLabel('检查内容').fill('记录冷柜温度')
@@ -114,8 +117,9 @@ test('同一张模板可发布开店计划，店员从当班待办提交开店�
     stores: [store], shifts: [{ id: 'day', storeId: store.id, name: '营业班' }], templates: [template],
     plans: [{
       id: 'closing', templateId: template.id, title: template.title, version: 1, storeId: store.id, shiftId: 'day',
-      startsOn: businessDate, revisionStartsOn: businessDate, endsBefore: null, inspectionType: 'CLOSING',
+      startsOn: businessDate, revisionStartsOn: businessDate, endsBefore: null, inspectionType: 'CLOSING', ...daily,
     }],
+    exemptions: [],
   }
   const opening: InspectionDetail = {
     id: 'opening-check', storeId: store.id, storeName: store.name, businessDate, shiftName: '营业班',
@@ -143,7 +147,7 @@ test('同一张模板可发布开店计划，店员从当班待办提交开店�
       expect(request.method()).toBe('POST')
       expect(request.postDataJSON()).toEqual({
         templateId: template.id, templateVersion: 1, storeId: store.id, shiftId: 'day', startsOn: businessDate,
-        inspectionType: 'OPENING',
+        inspectionType: 'OPENING', ...daily,
       })
       planning.plans.push({ ...planning.plans[0]!, id: 'opening', inspectionType: 'OPENING' })
       return route.fulfill({ status: 204 })
@@ -212,7 +216,7 @@ test('总部为同一营业日发布多轮巡检，店员到点后可以填报',
     { name: '午餐前', startsAt: '10:00', endsAt: '11:00' },
     { name: '下午巡检', startsAt: '13:30', endsAt: '14:00' },
   ]
-  const planning: PlanningWorkspace = { stores: [store], shifts: [shift], templates: [template], plans: [] }
+  const planning: PlanningWorkspace = { stores: [store], shifts: [shift], templates: [template], plans: [], exemptions: [] }
   const early: InspectionDetail = {
     id: 'routine-1', storeId: store.id, storeName: store.name, storeZoneId: 'America/New_York',
     businessDate, shiftName: shift.name, title: template.title, inspectionType: 'ROUTINE',
@@ -241,7 +245,7 @@ test('总部为同一营业日发布多轮巡检，店员到点后可以填报',
       const body = request.postDataJSON()
       expect(body).toEqual({
         templateId: template.id, templateVersion: 1, storeId: store.id, shiftId: shift.id,
-        inspectionType: 'ROUTINE', startsOn: businessDate, rounds,
+        inspectionType: 'ROUTINE', startsOn: businessDate, rounds, ...daily,
       })
       planning.plans.push({ ...body, id: 'routine', title: template.title, version: 1, revisionStartsOn: businessDate, endsBefore: null })
       return route.fulfill({ status: 204 })
@@ -295,4 +299,121 @@ test('总部为同一营业日发布多轮巡检，店员到点后可以填报',
   await page.getByLabel('营业日').fill('2026-12-09')
   await historical
   await expect(page.getByRole('heading', { name: '本店检查' })).toBeVisible()
+})
+
+test('总部发布每周和每月的检查计划', async ({ page }) => {
+  const stores = [{ id: 'north', name: '北街店', businessDate }, { id: 'south', name: '南街店', businessDate }]
+  const template = { id: 'ice', title: '清洗制冰机', version: 1, items: [] }
+  const planning: PlanningWorkspace = {
+    stores, templates: [template], plans: [], exemptions: [],
+    shifts: stores.map(store => ({ id: `${store.id}-night`, storeId: store.id, name: '晚班' })),
+  }
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/csrf') return route.fulfill({ json: csrf })
+    if (path === '/api/session') return route.fulfill({ json: hq })
+    if (path === '/api/workspace') return route.fulfill({ json: workspace })
+    if (path === '/api/planning') return route.fulfill({ json: planning })
+    if (path === '/api/planning/plans') {
+      expect(request.method()).toBe('POST')
+      expect(request.headers()['x-csrf-token']).toBe(csrf.token)
+      const body = request.postDataJSON()
+      const weekly = planning.plans.length === 0
+      expect(body).toEqual({
+        templateId: template.id, templateVersion: 1, startsOn: businessDate, inspectionType: 'CLOSING',
+        ...(weekly ? { storeId: 'north', shiftId: 'north-night', frequency: 'WEEKLY', weekdays: [1, 4], monthDay: null }
+          : { storeId: 'south', shiftId: 'south-night', frequency: 'MONTHLY', weekdays: [], monthDay: 31 }),
+      })
+      planning.plans.push({
+        ...body, id: `${body.storeId}-ice`, title: template.title, version: 1, revisionStartsOn: businessDate, endsBefore: null,
+      })
+      return route.fulfill({ status: 204 })
+    }
+    throw new Error('Unexpected API request ' + path)
+  })
+
+  await page.goto('/planning')
+  const dialog = page.getByRole('dialog')
+  const plans = page.getByRole('region', { name: '计划列表' })
+  await page.getByRole('button', { name: '发布计划' }).click()
+  await expect(dialog.getByLabel('派单周期')).toHaveValue('DAILY')
+  await dialog.getByLabel('派单周期').selectOption('WEEKLY')
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('请至少选择一个派单星期。')
+  await dialog.getByLabel('周四', { exact: true }).check()
+  await dialog.getByLabel('周一', { exact: true }).check()
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(plans.getByRole('row', { name: /北街店/ })).toContainText('每周一、四')
+
+  await page.getByRole('button', { name: '发布计划' }).click()
+  await dialog.getByLabel('门店', { exact: true }).selectOption('south')
+  await dialog.getByLabel('派单周期').selectOption('WEEKLY')
+  await dialog.getByLabel('周一', { exact: true }).check()
+  await dialog.getByLabel('派单周期').selectOption('MONTHLY')
+  await dialog.getByLabel('每月第几日').fill('31')
+  await expect(dialog.getByText('当月没有指定日期时跳过该月。')).toBeVisible()
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(plans.getByRole('row', { name: /南街店/ })).toContainText('每月 31 日')
+})
+
+test('总部登记、修改与撤销门店免检日', async ({ page }) => {
+  const planning: PlanningWorkspace = {
+    stores: [{ id: 'north', name: '北街店', businessDate }, { id: 'south', name: '南街店', businessDate: tomorrow }],
+    shifts: [], templates: [], plans: [], exemptions: [{ storeId: 'south', businessDate: tomorrow, kind: 'EXEMPT' }],
+  }
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/csrf') return route.fulfill({ json: csrf })
+    if (path === '/api/session') return route.fulfill({ json: hq })
+    if (path === '/api/workspace') return route.fulfill({ json: workspace })
+    if (path === '/api/planning') return route.fulfill({ json: planning })
+    expect(path).toBe(`/api/planning/stores/north/exemptions/${tomorrow}`)
+    expect(request.headers()['x-csrf-token']).toBe(csrf.token)
+    const existing = planning.exemptions.find(entry => entry.storeId === 'north')
+    if (request.method() === 'PUT') {
+      const kind = existing ? 'EXEMPT' : 'CLOSED'
+      expect(request.postDataJSON()).toEqual({ kind })
+      if (existing) existing.kind = kind
+      else planning.exemptions.push({ storeId: 'north', businessDate: tomorrow, kind })
+    } else {
+      expect(request.method()).toBe('DELETE')
+      expect(request.postData()).toBeNull()
+      planning.exemptions = planning.exemptions.filter(entry => entry.storeId !== 'north')
+    }
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/planning')
+  const dialog = page.getByRole('dialog')
+  const list = page.getByRole('region', { name: '免检日列表' })
+  const north = list.getByRole('row', { name: /北街店/ })
+  const south = list.getByRole('row', { name: /南街店/ })
+  await expect(south.getByRole('button', { name: '撤销' })).toHaveCount(0)
+  await expect(south.getByRole('button', { name: '修改类型' })).toBeVisible()
+
+  await page.getByRole('button', { name: '登记免检日' }).click()
+  const date = dialog.getByLabel('营业日')
+  await dialog.getByLabel('门店').selectOption('south')
+  await expect(date).toHaveAttribute('min', tomorrow)
+  await dialog.getByLabel('门店').selectOption('north')
+  await expect(date).toHaveAttribute('min', businessDate)
+  await date.fill(tomorrow)
+  await expect(dialog.getByText(/已派发的检查继续执行并计入周报/)).toBeVisible()
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(north.getByRole('cell', { name: '停业', exact: true })).toBeVisible()
+
+  await north.getByRole('button', { name: '修改类型' }).click()
+  await dialog.getByLabel('免检类型').selectOption('EXEMPT')
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(north.getByRole('cell', { name: '免检', exact: true })).toBeVisible()
+
+  await north.getByRole('button', { name: '撤销' }).click()
+  await expect(dialog.getByText('撤销后，该门店当天恢复按计划派发检查。')).toBeVisible()
+  await dialog.getByRole('button', { name: '确认' }).click()
+  await expect(north).toHaveCount(0)
+  await expect(south).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

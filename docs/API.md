@@ -24,16 +24,22 @@
 
 | 接口 | 请求和响应 |
 | --- | --- |
-| `GET /api/planning` | `{stores,shifts,templates,plans}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name` |
+| `GET /api/planning` | `{stores,shifts,templates,plans,exemptions}`。门店返回 `id`、`name`、`businessDate`，班次返回 `id`、`storeId`、`name` |
 | `POST /api/planning/templates` | `{title,items}`，创建模板和版本 1 |
 | `PUT /api/planning/templates/{id}` | `{title,items,expectedVersion}`，发布新版本，编辑基线过期返回 `409` |
-| `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn,inspectionType,rounds}`，发布每日计划，日期不得早于门店当前营业日 |
+| `POST /api/planning/plans` | `{templateId,templateVersion,storeId,shiftId,startsOn,inspectionType,rounds,frequency,weekdays,monthDay}`，发布计划，开始日期不得早于门店当前营业日 |
 | `PUT /api/planning/plans/{id}/version` | `{templateVersion}`，为同一模板安排下一营业日生效的版本 |
 | `POST /api/planning/plans/{id}/stop` | 停止后续营业日下发，保留已下发任务 |
+| `PUT /api/planning/stores/{storeId}/exemptions/{businessDate}` | `{kind}`，登记或更新停业／免检。允许当前及未来营业日 |
+| `DELETE /api/planning/stores/{storeId}/exemptions/{businessDate}` | 撤销尚未进行派单计算的未来营业日的停业／免检，无请求体 |
 
 模板列表提供最新 `version`、`title` 和 `items`。检查项字段为 `title`、`area`、`createsIssue` 和 `requiresPhotoOnFailure`。计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn`、`endsBefore` 和 `inspectionType`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
 
 `inspectionType` 为 `OPENING`（开店）、`ROUTINE`（营业中巡检）或 `CLOSING`（闭店）。创建计划时省略该字段则按闭店计划处理。营业中巡检的 `rounds` 为 1 至 12 个 `{name,startsAt,endsAt}`，名称在计划内唯一，时间使用门店本地 `HH:mm`。时间窗口在一个营业日内且互不重叠。计划列表返回 `rounds`，开店和闭店计划返回空数组。写入成功返回 `204`。同一模板、门店、班次和检查类型的生效日期重叠时返回 `409`。
+
+`frequency` 为 `DAILY`、`WEEKLY` 或 `MONTHLY`，默认 `DAILY`。`WEEKLY` 要求传入不重复的 `weekdays` 数组，周一为 1，周日为 7，例如 `[1,4]`。`MONTHLY` 要求传入 1 至 31 的 `monthDay`，当月无该日则跳过。未使用的 `weekdays` 可省略或传空数组，未使用的 `monthDay` 可省略或传 `null`。计划列表始终返回这三个字段，`weekdays` 按 ISO 序号排序，未使用的 `monthDay` 为 `null`。
+
+`exemptions` 含各店当前及未来营业日的 `{storeId,businessDate,kind}`。`kind` 为 `CLOSED`（停业）或 `EXEMPT`（免检）。两种记录都跳过该店该营业日尚未派发的全部计划检查及巡检轮次。已派出的检查继续执行和统计。写操作成功返回 `204`。试图修改过去日期、撤销当前营业日或撤销已计算派单的营业日时返回 `400`。访问其他组织的门店返回 `404`。
 
 ## 异常跟进
 
@@ -64,7 +70,7 @@
 
 返回 `{weekStart,weekEnd,asOf,stores,summary,byStore,daily,recurring}`。`stores` 列出可见门店 `{id,name}`，`byStore` 每项为 `{storeId,storeName,stats}`，`daily` 包含七天的 `{date,stats}`。`summary` 和 `stats` 均含 `onTimeCount,lateCount,missedCount,pendingCount,issueCount,openIssueCount`，按检查单原营业日归集。另含 `adHocIssueCount`（随手报总数）、`openAdHocIssueCount`（其中当前未结数），按上报时的门店营业日归集。
 
-`recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。
+`recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。按周期或免检日期跳过的检查不产生任务，也不进入完成率分母。完成率分母为 `onTimeCount + lateCount + missedCount`。
 
 ## 公共约定
 

@@ -4,8 +4,11 @@ import static cn.chainstore.ops.closing.PlanningApi.*;
 
 import cn.chainstore.ops.identity.Account;
 import jakarta.validation.Valid;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/planning")
 class PlanningController {
+    private static final String EXEMPTION = "/stores/{storeId}/exemptions/{businessDate}";
     private final PlanningService service;
 
     PlanningController(PlanningService service) {
@@ -61,5 +65,20 @@ class PlanningController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void stopPlan(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id) {
         service.stopPlan(actor, id);
+    }
+
+    @PutMapping(EXEMPTION)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveExemption(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String storeId,
+                       @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+                       @Valid @RequestBody ExemptionInput input) {
+        service.saveExemption(actor, storeId, businessDate, input.kind());
+    }
+
+    @DeleteMapping(EXEMPTION)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeExemption(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String storeId,
+                         @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
+        service.removeExemption(actor, storeId, businessDate);
     }
 }

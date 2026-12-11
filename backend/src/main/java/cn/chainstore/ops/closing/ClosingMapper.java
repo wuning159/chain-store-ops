@@ -2,6 +2,7 @@ package cn.chainstore.ops.closing;
 
 import static cn.chainstore.ops.closing.ClosingApi.*;
 
+import cn.chainstore.ops.closing.PlanningApi.Frequency;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -11,7 +12,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ClosingMapper {
-    record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore, InspectionType inspectionType) {}
+    record Plan(String storeId, String shiftId, LocalDate nextDate, LocalDate endsBefore, InspectionType inspectionType,
+                Frequency frequency, int weekdayMask, Integer monthDay) {}
     record PlanTarget(String id, String organizationId) {}
     record PlanRound(int roundNumber, String name, LocalTime startsAt, LocalTime endsAt) {}
     record Check(String id, String storeId, String storeName, String storeZoneId, String shiftId, String shiftName,
@@ -34,8 +36,11 @@ interface ClosingMapper {
 
     List<PlanTarget> planTargets();
     String planOrganization(@Param("id") String id);
-    Plan plan(@Param("id") String id);
+    Plan lockPlan(@Param("id") String id);
     List<PlanRound> planRounds(@Param("planId") String planId);
+    List<LocalDate> exemptionDates(@Param("storeId") String storeId, @Param("from") LocalDate from,
+                                   @Param("through") LocalDate through);
+    void markGeneratedThrough(@Param("planId") String planId, @Param("date") LocalDate date);
     int insertDemoPlan(@Param("id") String id, @Param("storeId") String storeId,
                        @Param("shiftId") String shiftId, @Param("startsOn") LocalDate startsOn);
     int insertDemoItems(@Param("planId") String planId);

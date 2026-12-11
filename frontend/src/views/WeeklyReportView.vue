@@ -151,7 +151,7 @@ onUnmounted(() => activeRequest?.abort())
             <small>当前未结 {{ report.summary.openAdHocIssueCount }}</small>
           </div>
         </dl>
-        <p class="hint">完成率按已提交和已到期未交的检查计算。</p>
+        <p class="hint">周报按已派发的检查统计完成情况。完成率按已提交和已到期未交的检查计算。</p>
       </section>
 
       <section v-if="role === 'HQ'" aria-labelledby="weekly-stores">

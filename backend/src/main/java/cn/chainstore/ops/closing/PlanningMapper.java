@@ -7,6 +7,7 @@ import cn.chainstore.ops.closing.RoutineRounds.TimeWindow;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -68,7 +69,8 @@ interface PlanningMapper {
     String PLAN_VIEW = """
         SELECT p.id, p.store_id, p.shift_id, p.template_id, COALESCE(r.title, p.title) AS title,
             COALESCE(r.template_version, p.template_version) AS version, p.starts_on, p.inspection_type,
-            COALESCE(r.effective_on, p.starts_on) AS revision_starts_on, p.ends_before
+            COALESCE(r.effective_on, p.starts_on) AS revision_starts_on, p.ends_before,
+            p.frequency, p.weekday_mask, p.month_day
         FROM closing_plans p JOIN stores s ON s.id = p.store_id
         LEFT JOIN LATERAL (
             SELECT template_version, title, effective_on FROM closing_plan_revisions
@@ -103,11 +105,14 @@ interface PlanningMapper {
     boolean hasOverlap(@Param("input") PlanInput input);
 
     @Insert("""
-        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, template_id, inspection_type)
+        INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, template_id,
+                                   inspection_type, frequency, weekday_mask, month_day)
         VALUES (#{id}, #{input.storeId}, #{input.shiftId}, #{title}, #{input.templateVersion},
-                #{input.startsOn}, #{input.templateId}, #{input.inspectionType})
+                #{input.startsOn}, #{input.templateId}, #{input.inspectionType}, #{input.frequency},
+                #{weekdayMask}, #{input.monthDay,jdbcType=INTEGER})
         """)
-    void createPlan(@Param("id") String id, @Param("input") PlanInput input, @Param("title") String title);
+    void createPlan(@Param("id") String id, @Param("input") PlanInput input, @Param("title") String title,
+                    @Param("weekdayMask") int weekdayMask);
 
     @Insert("""
         INSERT INTO inspection_plan_rounds (plan_id, round_number, name, starts_at, ends_at)
@@ -137,10 +142,33 @@ interface PlanningMapper {
     @Update("UPDATE closing_plans SET ends_before = #{endsBefore} WHERE id = #{id}")
     void stopPlan(@Param("id") String id, @Param("endsBefore") LocalDate endsBefore);
 
+    @Select("""
+        SELECT store_id, business_date, kind FROM inspection_exemptions
+        WHERE store_id = #{storeId} AND business_date >= #{today}
+        ORDER BY business_date
+        """)
+    List<Exemption> exemptions(@Param("storeId") String storeId, @Param("today") LocalDate today);
+
+    @Insert("""
+        INSERT INTO inspection_exemptions (store_id, business_date, kind) VALUES (#{storeId}, #{businessDate}, #{kind})
+        ON CONFLICT (store_id, business_date) DO UPDATE SET kind = EXCLUDED.kind
+        """)
+    void saveExemption(Exemption exemption);
+
+    @Select("""
+        SELECT EXISTS (SELECT 1 FROM closing_plans
+            WHERE store_id = #{storeId} AND #{businessDate} BETWEEN starts_on AND generated_through)
+        """)
+    boolean hasProcessedDate(@Param("storeId") String storeId, @Param("businessDate") LocalDate businessDate);
+
+    @Delete("DELETE FROM inspection_exemptions WHERE store_id = #{storeId} AND business_date = #{businessDate}")
+    void removeExemption(@Param("storeId") String storeId, @Param("businessDate") LocalDate businessDate);
+
     record TemplateHead(String id, String title, int version) {}
 
     record PlanRow(String id, String storeId, String shiftId, String templateId, String title, int version,
-                   LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType) {}
+                   LocalDate startsOn, LocalDate revisionStartsOn, LocalDate endsBefore, InspectionType inspectionType,
+                   Frequency frequency, int weekdayMask, Integer monthDay) {}
 
     record RoundRow(String planId, String name, LocalTime startsAt, LocalTime endsAt) {
         TimeWindow window() {

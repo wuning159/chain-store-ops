@@ -21,7 +21,7 @@
 
 ## Overview
 
-Xunban helps chain stores get set up and run daily checks. Headquarters configures stores, shifts, and accounts, then publishes check plans using reusable templates. Store teams complete their checks and follow up on issues across shifts until the manager signs off.
+Xunban helps chain stores schedule and run checks. Headquarters configures stores, shifts, and accounts, then publishes daily, weekly, or monthly check plans using reusable templates. Store teams complete their checks and follow up on issues across shifts until the manager signs off.
 
 The current workflow covers restaurant opening checks, in-service inspections, and closing checks. You can run it locally from source with a sample store and accounts for all three roles. The app interface is in Chinese.
 
@@ -71,7 +71,7 @@ Open the address printed by Vite, usually [localhost:5173](http://localhost:5173
 ### Set up a new store and publish its first check
 
 1. Sign in as `hq`. Open **Stores and accounts (门店与账号)** to create a store, add a shift, and create an employee account with a temporary password. The employee changes the password on first sign-in.
-2. Open **Check plans (检查计划)**. Create a checklist template, select a check type, and publish a daily plan for the new store and shift. A plan starting on the store's current business date creates that day's tasks immediately.
+2. Open **Check plans (检查计划)**. Create a checklist template and choose a check type, store, shift, starting business date, and frequency. Run checks daily, on selected weekdays, or on a date each month. Checks due on the starting business date are issued immediately unless the store has a check exemption for that day.
 3. Sign in as the new employee, change the temporary password, and submit the check from the workspace.
 
 To try an opening check with the demo store, publish a plan for the morning shift as `hq`, then sign in as `morning` to submit it. Opening checks are due at the start of the assigned shift. Closing checks are due at its end. Both use the same templates, issue workflow, and manager review.
@@ -79,6 +79,8 @@ To try an opening check with the demo store, publish a plan for the morning shif
 Select **In-service inspection (营业中巡检)** to schedule multiple rounds in one plan. Staff can see when each round opens and when it is due. Store managers and headquarters track each round by business date.
 
 Headquarters can switch template versions or stop issuing checks. Changes to active plans take effect on the next business date. Future plans use their scheduled start date. Checks already issued retain their original items and version.
+
+In **Check plans (检查计划)**, headquarters can record a store closure or a check exemption for a business date. The system skips checks awaiting dispatch and keeps the checks it already issued. A monthly plan skips months without the selected date.
 
 To start with your own database, follow the instructions for creating your first headquarters administrator. [Initial administrator setup (中文)](./backend/README.md#初始化管理员)
 
@@ -105,7 +107,7 @@ The **inbox (消息)** sends handover, review, rework, and overdue reminders to 
 
 Staff and managers can report a leaking fridge or other unplanned issue directly from the workspace. Staff take ownership under their shift. Managers can assign the issue to an employee at their store. Evidence, handovers, and each fix stay on the same issue.
 
-**Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring inspection findings. It counts ad hoc reports and their open issues separately. Headquarters can filter by store, and managers can review daily results.
+**Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring inspection findings. Checks skipped because of the schedule or an exemption are excluded from the completion-rate denominator. The report counts ad hoc reports and their open issues separately. Headquarters can filter by store, and managers can review daily results.
 
 ## Developer docs
 

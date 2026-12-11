@@ -2,17 +2,20 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
-  type PlanFields, type PlanningWorkspace, type RoutineRound,
+  type PlanFields, type PlanningWorkspace, type RoutineRound, type StoreExemption,
 } from '../api'
 import { inspectionTypeName } from '../presentation'
 
-type Editor = 'checklist' | 'publish' | 'version' | 'stop'
+type Editor = 'checklist' | 'publish' | 'version' | 'stop' | 'exemption' | 'remove-exemption'
 type DraftItem = ChecklistItem & { key: number }
 
 const MAX_ITEMS = 100
 const MAX_TEXT_LENGTH = 100
 const MAX_ROUNDS = 12
 const MAX_ROUND_NAME_LENGTH = 60
+const MAX_MONTH_DAY = 31
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+const EXEMPTION_NAMES: Record<StoreExemption['kind'], string> = { CLOSED: '停业', EXEMPT: '免检' }
 const emit = defineEmits<{ changed: [] }>()
 const workspace = ref<PlanningWorkspace>()
 const loading = ref(false)
@@ -24,12 +27,16 @@ const dialog = ref<HTMLDialogElement>()
 const editor = ref<Editor>('checklist')
 const templateToEdit = ref<ChecklistTemplate>()
 const planToEdit = ref<ChecklistPlan>()
+const exemptionToEdit = ref<StoreExemption>()
 const templateTitle = ref('')
 const items = ref<DraftItem[]>([])
 const rounds = ref<(RoutineRound & { key: number })[]>([])
+const weekdays = ref<number[]>([])
+const monthDay = ref<number | ''>('')
+const exemptionFields = ref<StoreExemption>({ storeId: '', businessDate: '', kind: 'CLOSED' })
 let nextItemKey = 0
-const planFields = ref<Omit<PlanFields, 'templateVersion'>>({
-  storeId: '', shiftId: '', templateId: '', startsOn: '', inspectionType: 'CLOSING',
+const planFields = ref<Omit<PlanFields, 'templateVersion' | 'weekdays' | 'monthDay'>>({
+  storeId: '', shiftId: '', templateId: '', startsOn: '', inspectionType: 'CLOSING', frequency: 'DAILY',
 })
 
 const activeStore = computed(() => workspace.value?.stores.find(store => store.id === planFields.value.storeId))
@@ -38,10 +45,13 @@ const selectedTemplate = computed(() => workspace.value?.templates.find(template
 const latestPlanTemplate = computed(() => workspace.value?.templates.find(template => template.id === planToEdit.value?.templateId))
 const eligibleStores = computed(() => workspace.value?.stores.filter(store =>
   workspace.value?.shifts.some(shift => shift.storeId === store.id)) ?? [])
+const exemptionStore = computed(() => workspace.value?.stores.find(store => store.id === exemptionFields.value.storeId))
 const dialogTitle = computed(() => {
   if (editor.value === 'checklist') return templateToEdit.value ? '保存模板新版本' : '新建模板'
   if (editor.value === 'publish') return '发布计划'
   if (editor.value === 'version') return '切换模板版本'
+  if (editor.value === 'exemption') return exemptionToEdit.value ? '修改免检日' : '登记免检日'
+  if (editor.value === 'remove-exemption') return '撤销免检日'
   return '停用计划'
 })
 
@@ -71,6 +81,17 @@ function planStatus(plan: ChecklistPlan) {
   if (plan.endsBefore && (plan.endsBefore <= businessDate || plan.endsBefore <= plan.startsOn)) return '已停用'
   if (plan.endsBefore) return '待停用'
   return plan.startsOn > businessDate ? '待生效' : '执行中'
+}
+
+function planFrequency(plan: ChecklistPlan) {
+  if (plan.frequency === 'WEEKLY') return `每周${plan.weekdays.map(day => WEEKDAYS[day - 1]).join('、')}`
+  if (plan.frequency === 'MONTHLY') return `每月 ${plan.monthDay} 日`
+  return '每日'
+}
+
+function canRemoveExemption(entry: StoreExemption) {
+  const store = workspace.value?.stores.find(store => store.id === entry.storeId)
+  return store !== undefined && entry.businessDate > store.businessDate
 }
 
 function hasNewVersion(plan: ChecklistPlan) {
@@ -110,6 +131,9 @@ function openPlan() {
   planFields.value.templateId = workspace.value?.templates[0]?.id ?? ''
   planFields.value.storeId = eligibleStores.value[0]?.id ?? ''
   planFields.value.inspectionType = 'CLOSING'
+  planFields.value.frequency = 'DAILY'
+  weekdays.value = []
+  monthDay.value = ''
   rounds.value = []
   addRound()
   selectStore()
@@ -119,6 +143,14 @@ function openPlan() {
 function editPlan(mode: 'version' | 'stop', plan: ChecklistPlan) {
   planToEdit.value = plan
   void open(mode)
+}
+
+function editExemption(entry?: StoreExemption, remove = false) {
+  exemptionToEdit.value = entry
+  exemptionFields.value = entry ? { ...entry } : {
+    storeId: workspace.value?.stores[0]?.id ?? '', businessDate: '', kind: 'CLOSED',
+  }
+  void open(remove ? 'remove-exemption' : 'exemption')
 }
 
 async function save() {
@@ -141,7 +173,17 @@ async function save() {
       }
       case 'publish': {
         if (!selectedTemplate.value) return
-        const payload = { ...planFields.value, templateVersion: selectedTemplate.value.version }
+        const { frequency } = planFields.value
+        if (frequency === 'WEEKLY' && !weekdays.value.length) {
+          saveError.value = '请至少选择一个派单星期。'
+          return
+        }
+        const payload: PlanFields = {
+          ...planFields.value,
+          templateVersion: selectedTemplate.value.version,
+          weekdays: frequency === 'WEEKLY' ? [...weekdays.value].sort((a, b) => a - b) : [],
+          monthDay: frequency === 'MONTHLY' && typeof monthDay.value === 'number' ? monthDay.value : null,
+        }
         if (payload.inspectionType === 'ROUTINE') {
           payload.rounds = rounds.value.map(({ name, startsAt, endsAt }) => ({ name, startsAt, endsAt }))
         }
@@ -158,6 +200,14 @@ async function save() {
         if (!planToEdit.value) return
         await api.stopPlan(planToEdit.value.id)
         feedback.value = '计划停用已安排。'
+        break
+      case 'exemption':
+        await api.saveExemption(exemptionFields.value)
+        feedback.value = '免检日已保存。'
+        break
+      case 'remove-exemption':
+        await api.removeExemption(exemptionFields.value)
+        feedback.value = '免检日已撤销。'
         break
     }
     dialog.value?.close()
@@ -223,7 +273,7 @@ onMounted(load)
         <p v-if="!eligibleStores.length" class="panel-hint">请先在「门店与账号」配置至少一个门店班次。</p>
         <div v-if="workspace.plans.length" class="table-wrap" role="region" aria-label="计划列表" tabindex="0">
           <table>
-            <thead><tr><th scope="col">模板名称</th><th scope="col">检查类型</th><th scope="col">门店与班次</th><th scope="col">营业日期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">模板名称</th><th scope="col">检查类型</th><th scope="col">门店与班次</th><th scope="col">派单周期</th><th scope="col">模板版本</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="plan in workspace.plans" :key="plan.id">
                 <th scope="row">{{ plan.title }}</th>
@@ -235,8 +285,9 @@ onMounted(load)
                 </td>
                 <td>{{ storeName(plan.storeId) }} · {{ shiftName(plan.shiftId) }}</td>
                 <td>
-                  <div>{{ plan.startsOn }} 起</div>
-                  <small v-if="plan.endsBefore">{{ plan.endsBefore }} 起停止下发</small>
+                  <div>{{ planFrequency(plan) }}</div>
+                  <div><small>{{ plan.startsOn }} 起</small></div>
+                  <div v-if="plan.endsBefore"><small>{{ plan.endsBefore }} 起停止下发</small></div>
                 </td>
                 <td>第 {{ plan.version }} 版<small v-if="plan.revisionStartsOn > plan.startsOn"> · {{ plan.revisionStartsOn }} 生效</small></td>
                 <td><span class="badge">{{ planStatus(plan) }}</span></td>
@@ -252,6 +303,32 @@ onMounted(load)
           </table>
         </div>
         <p v-else class="empty">暂无派单计划。</p>
+      </section>
+
+      <section class="surface planning-panel" aria-labelledby="exemptions-title">
+        <div class="panel-heading">
+          <h2 id="exemptions-title">门店停业与免检</h2>
+          <button class="btn primary" type="button" :disabled="loading || !workspace.stores.length" @click="editExemption()">登记免检日</button>
+        </div>
+        <div v-if="workspace.exemptions?.length" class="table-wrap" role="region" aria-label="免检日列表" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">门店</th><th scope="col">营业日</th><th scope="col">类型</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="entry in workspace.exemptions" :key="entry.storeId + ':' + entry.businessDate">
+                <th scope="row">{{ storeName(entry.storeId) }}</th>
+                <td>{{ entry.businessDate }}</td>
+                <td>{{ EXEMPTION_NAMES[entry.kind] }}</td>
+                <td>
+                  <div class="row-actions">
+                    <button class="btn" type="button" :disabled="loading" @click="editExemption(entry)">修改类型</button>
+                    <button v-if="canRemoveExemption(entry)" class="btn" type="button" :disabled="loading" @click="editExemption(entry, true)">撤销</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="empty">暂无当前或未来的免检日。</p>
       </section>
     </template>
 
@@ -307,6 +384,25 @@ onMounted(load)
             <p v-else id="plan-deadline" class="field-hint">{{ inspectionTypeName(planFields.inspectionType) }}以班次{{ planFields.inspectionType === 'OPENING' ? '开始' : '结束' }}时间为截止。</p>
             <label for="plan-start">开始营业日</label>
             <input id="plan-start" v-model="planFields.startsOn" required type="date" :min="activeStore?.businessDate">
+            <label for="plan-frequency">派单周期</label>
+            <select id="plan-frequency" v-model="planFields.frequency">
+              <option value="DAILY">每日</option>
+              <option value="WEEKLY">每周指定星期</option>
+              <option value="MONTHLY">每月指定日期</option>
+            </select>
+            <fieldset v-if="planFields.frequency === 'WEEKLY'" class="checklist-item">
+              <legend>派单星期（可多选）</legend>
+              <div class="row-actions">
+                <label v-for="(day, index) in WEEKDAYS" :key="day" class="checkbox-row">
+                  <input v-model="weekdays" type="checkbox" :value="index + 1"> 周{{ day }}
+                </label>
+              </div>
+            </fieldset>
+            <template v-else-if="planFields.frequency === 'MONTHLY'">
+              <label for="plan-month-day">每月第几日</label>
+              <input id="plan-month-day" v-model.number="monthDay" type="number" min="1" :max="MAX_MONTH_DAY" required aria-describedby="plan-month-day-hint">
+              <p id="plan-month-day-hint" class="field-hint">当月没有指定日期时跳过该月。</p>
+            </template>
             <template v-if="planFields.inspectionType === 'ROUTINE'">
               <fieldset v-for="(round, index) in rounds" :key="round.key" class="checklist-item">
                 <legend>巡检轮次 {{ index + 1 }}</legend>
@@ -331,6 +427,26 @@ onMounted(load)
               </fieldset>
               <button class="btn add-item" type="button" :disabled="rounds.length >= MAX_ROUNDS" @click="addRound">添加轮次</button>
             </template>
+          </template>
+          <template v-else-if="editor === 'exemption'">
+            <p v-if="exemptionToEdit" class="plan-context">{{ storeName(exemptionFields.storeId) }} · {{ exemptionFields.businessDate }}</p>
+            <template v-else>
+              <label for="exemption-store">门店</label>
+              <select id="exemption-store" v-model="exemptionFields.storeId" required>
+                <option v-for="store in workspace?.stores" :key="store.id" :value="store.id">{{ store.name }}</option>
+              </select>
+              <label for="exemption-date">营业日</label>
+              <input id="exemption-date" v-model="exemptionFields.businessDate" type="date" required :min="exemptionStore?.businessDate">
+            </template>
+            <label for="exemption-kind">免检类型</label>
+            <select id="exemption-kind" v-model="exemptionFields.kind">
+              <option v-for="(name, kind) in EXEMPTION_NAMES" :key="kind" :value="kind">{{ name }}</option>
+            </select>
+            <p class="field-hint">该店当天尚未派发的检查将跳过。已派发的检查继续执行并计入周报。</p>
+          </template>
+          <template v-else-if="editor === 'remove-exemption'">
+            <p class="plan-context">{{ storeName(exemptionFields.storeId) }} · {{ exemptionFields.businessDate }}</p>
+            <p class="field-hint">撤销后，该门店当天恢复按计划派发检查。</p>
           </template>
           <template v-else-if="planToEdit">
             <p class="plan-context">{{ planToEdit.title }} · {{ inspectionTypeName(planToEdit.inspectionType) }} · {{ storeName(planToEdit.storeId) }} · {{ shiftName(planToEdit.shiftId) }}</p>

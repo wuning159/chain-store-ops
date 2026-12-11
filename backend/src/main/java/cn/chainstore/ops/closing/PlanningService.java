@@ -10,9 +10,12 @@ import cn.chainstore.ops.closing.PlanningMapper.TemplateHead;
 import cn.chainstore.ops.identity.Account;
 import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Role;
+import cn.chainstore.ops.identity.Store;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -36,16 +39,18 @@ class PlanningService {
     public Overview overview(Account actor) {
         requireHeadquarters(actor);
         identity.requireCurrentBusinessActor(actor);
-        var at = clock.instant();
-        var stores = identity.visibleStores(actor).stream()
+        Instant at = clock.instant();
+        List<StoreOption> stores = identity.visibleStores(actor).stream()
             .map(store -> new StoreOption(store.id(), store.name(), identity.businessDate(store, at))).toList();
-        var templates = mapper.templates(actor.organizationId()).stream()
+        List<TemplateView> templates = mapper.templates(actor.organizationId()).stream()
             .map(row -> new TemplateView(row.id(), row.title(), row.version(), mapper.items(row.id(), row.version()))).toList();
-        var roundsByPlan = mapper.rounds(actor.organizationId()).stream().collect(Collectors.groupingBy(RoundRow::planId,
-            Collectors.mapping(RoundRow::window, Collectors.toList())));
-        var plans = mapper.plans(actor.organizationId()).stream()
+        Map<String, List<RoutineRounds.TimeWindow>> roundsByPlan = mapper.rounds(actor.organizationId()).stream()
+            .collect(Collectors.groupingBy(RoundRow::planId, Collectors.mapping(RoundRow::window, Collectors.toList())));
+        List<PlanView> plans = mapper.plans(actor.organizationId()).stream()
             .map(plan -> new PlanView(plan, roundsByPlan.getOrDefault(plan.id(), List.of()))).toList();
-        return new Overview(stores, mapper.shifts(actor.organizationId()), templates, plans);
+        List<Exemption> exemptions = stores.stream()
+            .flatMap(store -> mapper.exemptions(store.id(), store.businessDate()).stream()).toList();
+        return new Overview(stores, mapper.shifts(actor.organizationId()), templates, plans, exemptions);
     }
 
     @Transactional
@@ -74,23 +79,24 @@ class PlanningService {
     @Transactional
     public void createPlan(Account actor, PlanInput input) {
         lockForWrite(actor);
-        var store = identity.requireStore(actor, input.storeId());
+        Store store = identity.requireStore(actor, input.storeId());
         identity.shift(store.id(), input.shiftId());
         if (input.inspectionType() != InspectionType.ROUTINE && !input.rounds().isEmpty()) {
             throw badRequest("只有营业中巡检计划可以设置轮次");
         }
-        var rounds = input.inspectionType() == InspectionType.ROUTINE ? RoutineRounds.validate(store, input.rounds())
-            : List.<RoutineRounds.TimeWindow>of();
-        var today = identity.businessDate(store, clock.instant());
+        List<RoutineRounds.TimeWindow> rounds = input.inspectionType() == InspectionType.ROUTINE
+            ? RoutineRounds.validate(store, input.rounds()) : List.of();
+        LocalDate today = identity.businessDate(store, clock.instant());
         if (input.startsOn().isBefore(today)) {
             throw badRequest("开始日期不能早于门店当前营业日");
         }
-        var version = requireVersion(actor, input.templateId(), input.templateVersion());
+        int weekdayMask = InspectionSchedule.weekdayMask(input);
+        TemplateHead version = requireVersion(actor, input.templateId(), input.templateVersion());
         if (mapper.hasOverlap(input)) {
             throw conflict("该门店班次已有此模板的同类型计划，请先停用原计划或调整开始日期");
         }
         String id = UUID.randomUUID().toString();
-        mapper.createPlan(id, input, version.title());
+        mapper.createPlan(id, input, version.title(), weekdayMask);
         for (int index = 0; index < rounds.size(); index++) {
             mapper.createRound(id, index + 1, rounds.get(index));
         }
@@ -119,6 +125,27 @@ class PlanningService {
         if (plan.endsBefore() == null) {
             mapper.stopPlan(id, nextEffectiveDate(actor, plan));
         }
+    }
+
+    @Transactional
+    public void saveExemption(Account actor, String storeId, LocalDate date, ExemptionKind kind) {
+        lockForWrite(actor);
+        Store store = identity.requireStore(actor, storeId);
+        if (date.isBefore(identity.businessDate(store, clock.instant()))) {
+            throw badRequest("不能修改已过去的营业日");
+        }
+        mapper.saveExemption(new Exemption(store.id(), date, kind));
+    }
+
+    @Transactional
+    public void removeExemption(Account actor, String storeId, LocalDate date) {
+        lockForWrite(actor);
+        Store store = identity.requireStore(actor, storeId);
+        // 门店调整时区或切换时间后，已计算的营业日也不能撤销免检。
+        if (!date.isAfter(identity.businessDate(store, clock.instant())) || mapper.hasProcessedDate(store.id(), date)) {
+            throw badRequest("只能撤销尚未进行派单计算的未来营业日");
+        }
+        mapper.removeExemption(store.id(), date);
     }
 
     private void writeVersion(String id, int version, TemplateInput input) {
