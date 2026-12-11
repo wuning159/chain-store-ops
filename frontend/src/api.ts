@@ -1,7 +1,8 @@
 export type Role = 'HQ' | 'MANAGER' | 'STAFF'
 export type InspectionType = 'OPENING' | 'CLOSING' | 'ROUTINE'
 export type InspectionStatus = 'UPCOMING' | 'PENDING' | 'OVERDUE' | 'SUBMITTED'
-export type InspectionResult = 'PASS' | 'FAIL'
+export type InspectionResult = 'PASS' | 'FAIL' | 'NOT_APPLICABLE'
+export type IssueSeverity = 'NORMAL' | 'HIGH' | 'CRITICAL'
 export type IssueStatus = 'IN_PROGRESS' | 'AWAITING_ACCEPTANCE' | 'AWAITING_REVIEW' | 'CLOSED'
 export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW' | 'REASSIGN' | 'FOLLOW_UP'
 export type Decision = 'APPROVE' | 'RETURN'
@@ -31,7 +32,19 @@ export interface MemberFields {
 export interface AdminUser extends MemberFields { id: string; username: string; enabled: boolean }
 export interface AdminDirectory { stores: AdminStore[]; shifts: AdminShift[]; users: AdminUser[] }
 
-export interface ChecklistItem { title: string; area: string; createsIssue: boolean; requiresPhotoOnFailure: boolean }
+export interface ChecklistItem {
+  title: string
+  area: string
+  createsIssue: boolean
+  requiresPhotoOnFailure: boolean
+  inputType?: 'PASS_FAIL' | 'NUMERIC'
+  unit?: string | null
+  minValue?: string | null
+  maxValue?: string | null
+  allowNotApplicable?: boolean
+  severity?: IssueSeverity
+  issueSlaHours?: number | null
+}
 export interface ChecklistFields { title: string; items: ChecklistItem[] }
 export interface ChecklistTemplate extends ChecklistFields { id: string; version: number }
 export interface RoutineRound { name: string; startsAt: string; endsAt: string }
@@ -87,13 +100,10 @@ export interface InspectionSummary {
   allowedActions: 'SUBMIT'[]
 }
 
-export interface InspectionItem {
+export interface InspectionItem extends ChecklistItem {
   id: string
-  title: string
-  area: string
-  createsIssue: boolean
-  requiresPhotoOnFailure: boolean
   result: InspectionResult | null
+  reading?: string | null
   note: string | null
   attachmentId: string | null
   issueId: string | null
@@ -111,6 +121,7 @@ export interface IssueSummary {
   storeZoneId?: string
   businessDate: string
   status: IssueStatus
+  severity?: IssueSeverity
   assignee: Actor
   reworkRequired: boolean
   allowedActions: IssueAction[]
@@ -133,7 +144,7 @@ export interface FollowUpStore {
   maxOverdueMinutes: number
 }
 
-export interface FollowUpIssue extends Pick<IssueSummary, 'id' | 'source' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'assignee'> {
+export interface FollowUpIssue extends Pick<IssueSummary, 'id' | 'source' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'assignee' | 'severity'> {
   storeZoneId: string
   status: OpenIssueStatus
   dueAt: string
@@ -227,7 +238,7 @@ export interface IssueReport {
 }
 export interface IssueDetail extends IssueSummary {
   area: string | null
-  inspection: { id: string; itemId: string; itemTitle: string } | null
+  inspection: ({ id: string; itemId: string; itemTitle: string } & Pick<InspectionItem, 'reading' | 'unit' | 'minValue' | 'maxValue'>) | null
   found: { note: string; attachmentId: string | null; by: Actor; at: string }
   handover: Handover | null
   handoverTargets: { id: string; name: string }[]
@@ -244,7 +255,7 @@ export interface Workspace {
 }
 
 interface InspectionSubmission {
-  items: { itemId: string; result: InspectionResult; note: string | null; attachmentId: string | null }[]
+  items: { itemId: string; result?: InspectionResult; reading?: string; note: string | null; attachmentId: string | null }[]
 }
 
 interface Csrf { headerName: string; token: string }

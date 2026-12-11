@@ -16,6 +16,6 @@ final class FollowUpApi {
                         long awaitingAcceptance, long inProgress, long awaitingReview, long maxOverdueMinutes) {}
 
     record OpenIssue(String id, String code, IssueSource source, String title, String storeId, String storeName, String storeZoneId,
-                     LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt,
+                     LocalDate businessDate, IssueStatus status, IssueSeverity severity, Actor assignee, OffsetDateTime dueAt,
                      boolean overdue, long overdueMinutes) {}
 }

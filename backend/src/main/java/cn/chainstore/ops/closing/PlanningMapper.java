@@ -42,7 +42,9 @@ interface PlanningMapper {
                          @Param("version") Integer version);
 
     @Select("""
-        SELECT title, area, creates_issue, requires_photo_on_failure FROM closing_template_items
+        SELECT title, area, creates_issue, requires_photo_on_failure, input_type, unit,
+               min_value::text AS min_value, max_value::text AS max_value, allow_not_applicable, severity, issue_sla_hours
+        FROM closing_template_items
         WHERE template_id = #{id} AND version = #{version}
         ORDER BY position
         """)
@@ -59,9 +61,13 @@ interface PlanningMapper {
 
     @Insert("""
         INSERT INTO closing_template_items (template_id, version, position, title, area, creates_issue,
-                                            requires_photo_on_failure)
+                                            requires_photo_on_failure, input_type, unit, min_value, max_value,
+                                            allow_not_applicable, severity, issue_sla_hours)
         VALUES (#{id}, #{version}, #{position}, #{item.title}, #{item.area}, #{item.createsIssue},
-                #{item.requiresPhotoOnFailure})
+                #{item.requiresPhotoOnFailure}, #{item.inputType}, #{item.unit,jdbcType=VARCHAR},
+                CAST(#{item.minValue,jdbcType=VARCHAR} AS inspection_decimal),
+                CAST(#{item.maxValue,jdbcType=VARCHAR} AS inspection_decimal), #{item.allowNotApplicable},
+                #{item.severity}, #{item.issueSlaHours,jdbcType=INTEGER})
         """)
     void createItem(@Param("id") String id, @Param("version") int version, @Param("position") int position,
                     @Param("item") TemplateItem item);
@@ -123,8 +129,10 @@ interface PlanningMapper {
 
     @Insert("""
         INSERT INTO closing_plan_items (plan_id, template_version, position, title, area, creates_issue,
-                                        requires_photo_on_failure)
-        SELECT #{planId}, version, position, title, area, creates_issue, requires_photo_on_failure
+                                        requires_photo_on_failure, input_type, unit, min_value, max_value,
+                                        allow_not_applicable, severity, issue_sla_hours)
+        SELECT #{planId}, version, position, title, area, creates_issue, requires_photo_on_failure,
+               input_type, unit, min_value, max_value, allow_not_applicable, severity, issue_sla_hours
         FROM closing_template_items WHERE template_id = #{version.id} AND version = #{version.version}
         ON CONFLICT (plan_id, template_version, position) DO NOTHING
         """)

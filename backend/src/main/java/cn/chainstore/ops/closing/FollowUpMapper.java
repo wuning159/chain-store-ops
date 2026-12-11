@@ -1,6 +1,7 @@
 package cn.chainstore.ops.closing;
 
 import cn.chainstore.ops.closing.ClosingApi.IssueStatus;
+import cn.chainstore.ops.closing.ClosingApi.IssueSeverity;
 import cn.chainstore.ops.closing.ClosingApi.IssueSource;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -34,7 +35,7 @@ interface FollowUpMapper {
     @Select("""
         <script>
         SELECT u.id, u.code, u.source, u.title, u.store_id, s.name AS store_name, s.zone_id AS store_zone_id,
-               u.business_date, u.status, a.id AS assignee_id, a.display_name AS assignee_name, u.due_at
+               u.business_date, u.status, u.severity, a.id AS assignee_id, a.display_name AS assignee_name, u.due_at
         FROM issues_with_origin u
         JOIN stores s ON s.id = u.store_id
         JOIN accounts a ON a.id = u.assignee_id
@@ -53,6 +54,6 @@ interface FollowUpMapper {
                     long awaitingAcceptance, long inProgress, long awaitingReview, OffsetDateTime earliestDueAt) {}
 
     record IssueRow(String id, String code, IssueSource source, String title, String storeId, String storeName, String storeZoneId,
-                    LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
+                    LocalDate businessDate, IssueStatus status, IssueSeverity severity, String assigneeId, String assigneeName,
                     OffsetDateTime dueAt) {}
 }

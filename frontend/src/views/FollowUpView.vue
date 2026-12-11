@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, messageFor, type FollowUpQueue, type OpenIssueStatus, type Role } from '../api'
-import { formatDateTime, issueStatus, overdueDuration } from '../presentation'
+import { formatDateTime, ISSUE_SEVERITY_NAMES, issueStatus, overdueDuration } from '../presentation'
 
 const props = defineProps<{ role: Extract<Role, 'HQ' | 'MANAGER'> }>()
 const route = useRoute()
@@ -145,6 +145,7 @@ onUnmounted(() => activeRequest?.abort())
               <div class="issue-title">
                 <h3>{{ issue.title }}</h3>
                 <span class="badge">{{ issueStatus(issue) }}</span>
+                <span class="badge" :data-severity="issue.severity">等级 {{ ISSUE_SEVERITY_NAMES[issue.severity ?? 'NORMAL'] }}</span>
                 <span v-if="issue.overdue" class="badge overdue">逾期 {{ overdueDuration(issue.overdueMinutes) }}</span>
               </div>
               <p>{{ issue.code }} · {{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }} · {{ issue.storeName }} · 营业日 {{ issue.businessDate }}</p>
@@ -193,6 +194,8 @@ h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .issue-main { min-width: 0; }
 .issue-title { gap: 4px 8px; }
 .overdue { color: var(--status-danger-fg); background: var(--status-danger-bg); border-color: var(--status-danger-bd); }
+[data-severity="HIGH"] { color: var(--status-warn-fg); background: var(--status-warn-bg); border-color: var(--status-warn-bd); }
+[data-severity="CRITICAL"] { color: var(--status-danger-fg); background: var(--status-danger-bg); border-color: var(--status-danger-bd); }
 .queue-pagination { justify-content: center; margin-top: 8px; }
 .queue .notice { color: var(--status-danger-fg); }
 </style>

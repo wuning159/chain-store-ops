@@ -76,10 +76,11 @@ test('总部查看各店逾期积压，按页和状态筛选', async ({ page }) 
 })
 
 test('本店店长在原单添加跟进备注并保留队列筛选', async ({ page }) => {
+  const readingIssue: FollowUpIssue = { ...first, title: '冷冻柜温度超限', severity: 'CRITICAL' }
   const detail: IssueDetail = {
-    ...first, area: null, reworkRequired: false, allowedActions: ['REASSIGN', 'FOLLOW_UP'],
-    inspection: { id: 'check-1', itemId: 'mat', itemTitle: '后门门垫是否固定' },
-    found: { note: '门垫翘起', attachmentId: null, by: owner, at: '2026-12-08T03:20:00Z' },
+    ...readingIssue, area: null, reworkRequired: false, allowedActions: ['REASSIGN', 'FOLLOW_UP'],
+    inspection: { id: 'check-1', itemId: 'freezer', itemTitle: '冷冻柜温度', reading: '-17.999', unit: '°C', minValue: '-25', maxValue: '-18' },
+    found: { note: '复测仍高于上限', attachmentId: null, by: owner, at: '2026-12-08T03:20:00Z' },
     handover: null, handoverTargets: [], attempts: [], timeline: [],
     reassignmentTargets: [{ accountId: 'staff-2', displayName: '李晨', shiftId: 'day', shiftName: '白班' }],
   }
@@ -94,14 +95,14 @@ test('本店店长在原单添加跟进备注并保留队列筛选', async ({ pa
     if (url.pathname === '/api/follow-up') {
       expect(url.searchParams.has('storeId')).toBeFalsy()
       expect(url.searchParams.get('status')).toBe('IN_PROGRESS')
-      const queue: FollowUpQueue = { asOf, stores: [north], issues: [first], total: 1, page: 1, pageSize: 30 }
+      const queue: FollowUpQueue = { asOf, stores: [north], issues: [readingIssue], total: 1, page: 1, pageSize: 30 }
       return route.fulfill({ json: queue })
     }
     if (url.pathname === '/api/issues/north-issue') return route.fulfill({ json: detail })
     expect(url.pathname).toBe('/api/issues/north-issue/follow-ups')
     expect(request.method()).toBe('POST')
     expect(request.headers()['x-csrf-token']).toBe(csrf.token)
-    expect(request.postDataJSON()).toEqual({ note: '请更换门垫后上传照片' })
+    expect(request.postDataJSON()).toEqual({ note: '维修后请复测温度并上传照片' })
     detail.timeline.push({ type: 'FOLLOW_UP_NOTED', by: accounts.MANAGER, at: asOf, note: request.postDataJSON().note })
     return route.fulfill({ json: detail })
   })
@@ -110,15 +111,20 @@ test('本店店长在原单添加跟进备注并保留队列筛选', async ({ pa
   await page.goto('/follow-up?status=IN_PROGRESS')
   await expect(page.getByRole('heading', { name: '本店积压' })).toBeVisible()
   await expect(page.getByLabel('门店', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('等级 严重')).toBeVisible()
   await page.getByRole('link', { name: '查看并跟进' }).click()
   await expect(page.getByText('处理截止')).toBeVisible()
+  await expect(page.getByText('严重', { exact: true })).toBeVisible()
+  await expect(page.getByText('原读数', { exact: true })).toBeVisible()
+  await expect(page.getByText('-17.999 °C', { exact: true })).toBeVisible()
+  await expect(page.getByText('-25 至 -18 °C', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '转派异常' })).toBeVisible()
   await page.getByRole('button', { name: '记录跟进' }).click()
   const dialog = page.getByRole('dialog', { name: '记录跟进' })
-  await dialog.getByLabel('跟进备注').fill('  请更换门垫后上传照片  ')
+  await dialog.getByLabel('跟进备注').fill('  维修后请复测温度并上传照片  ')
   await dialog.getByRole('button', { name: '保存跟进' }).click()
   await expect(page.getByText('店长跟进', { exact: true })).toBeVisible()
-  await expect(page.getByText('请更换门垫后上传照片')).toBeVisible()
+  await expect(page.getByText('维修后请复测温度并上传照片')).toBeVisible()
   await expect(page.getByText('处理截止')).toBeVisible()
   await page.getByRole('link', { name: '返回异常跟进' }).click()
   await expect(page.getByLabel('处理状态')).toHaveValue('IN_PROGRESS')

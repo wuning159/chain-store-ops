@@ -151,9 +151,7 @@ class PlanningService {
     private void writeVersion(String id, int version, TemplateInput input) {
         mapper.createVersion(new TemplateHead(id, input.title().strip(), version));
         for (int index = 0; index < input.items().size(); index++) {
-            var item = input.items().get(index);
-            mapper.createItem(id, version, index + 1, new TemplateItem(item.title().strip(), item.area().strip(),
-                item.createsIssue(), item.requiresPhotoOnFailure()));
+            mapper.createItem(id, version, index + 1, InspectionItemRules.templateItem(input.items().get(index)));
         }
     }
 

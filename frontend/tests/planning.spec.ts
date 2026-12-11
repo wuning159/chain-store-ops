@@ -107,6 +107,73 @@ test('总部可为新店发布检查计划，并安排使用新版和停用', as
   await expect(plan).toContainText('第 1 版')
 })
 
+test('总部配置读数限值、允许不适用和异常时限', async ({ page }) => {
+  const planning: PlanningWorkspace = { stores: [], shifts: [], templates: [], plans: [], exemptions: [] }
+  const title = '设备温度检查'
+  const item = {
+    title: '冷柜温度', area: '后厨', inputType: 'NUMERIC', unit: '°C', minValue: '-25', maxValue: '-18',
+    createsIssue: true, requiresPhotoOnFailure: false, allowNotApplicable: true, severity: 'HIGH', issueSlaHours: 2,
+  }
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/csrf') return route.fulfill({ json: csrf })
+    if (path === '/api/session') return route.fulfill({ json: hq })
+    if (path === '/api/workspace') return route.fulfill({ json: workspace })
+    if (path === '/api/planning') return route.fulfill({ json: planning })
+    if (path === '/api/planning/templates') {
+      expect(request.method()).toBe('POST')
+      const body = request.postDataJSON()
+      expect(body).toEqual({ title, items: [item] })
+      planning.templates.push({ ...body, id: 'temperature', version: 1 })
+    } else {
+      expect(path).toBe('/api/planning/templates/temperature')
+      expect(request.method()).toBe('PUT')
+      const body = request.postDataJSON()
+      expect(body).toEqual({ title, expectedVersion: 1, items: [{
+        title: item.title, area: item.area, createsIssue: false, requiresPhotoOnFailure: false, allowNotApplicable: true,
+        severity: 'NORMAL', issueSlaHours: null,
+      }] })
+      planning.templates[0] = { id: 'temperature', version: 2, title, items: body.items }
+    }
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/planning')
+  await page.getByRole('button', { name: '新建模板' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('模板名称').fill(title)
+  await dialog.getByLabel('检查内容').fill(item.title)
+  await dialog.getByLabel('所属区域').fill(item.area)
+  await dialog.getByLabel('填报方式').selectOption('NUMERIC')
+  const createIssue = dialog.getByLabel('异常时建单')
+  await expect(createIssue).toBeChecked()
+  await expect(createIssue).toBeDisabled()
+  await dialog.getByLabel('计量单位').fill(item.unit)
+  await dialog.getByLabel('允许填不适用').check()
+  await dialog.getByLabel('异常等级').selectOption(item.severity)
+  await dialog.getByLabel('处理时限（小时）').fill(String(item.issueSlaHours))
+  const save = dialog.getByRole('button', { name: '保存模板' })
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('请至少填写一个数值限值')
+  const min = dialog.getByLabel('合格下限')
+  await min.fill('-17')
+  await dialog.getByLabel('合格上限').fill(item.maxValue)
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('合格下限不能大于上限')
+  await min.fill(item.minValue)
+  await save.click()
+
+  await page.getByRole('button', { name: `编辑模板 ${title}` }).click()
+  await expect(min).toHaveValue(item.minValue)
+  await expect(dialog.getByLabel('异常等级')).toHaveValue(item.severity)
+  await dialog.getByLabel('填报方式').selectOption('PASS_FAIL')
+  await createIssue.uncheck()
+  await expect(dialog.getByLabel('异常等级')).toHaveCount(0)
+  await save.click()
+  await expect(page.getByRole('region', { name: '模板列表' })).toContainText('第 2 版')
+})
+
 test('同一张模板可发布开店计划，店员从当班待办提交开店检查', async ({ page }) => {
   const store = { id: 'south', name: '南街店', businessDate }
   const template = {

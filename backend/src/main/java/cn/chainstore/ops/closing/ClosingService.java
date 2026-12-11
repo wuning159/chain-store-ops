@@ -30,8 +30,6 @@ import org.springframework.util.StringUtils;
 @Service
 class ClosingService {
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final int MIN_ISSUE_SLA_HOURS = 1;
-    private static final int MAX_ISSUE_SLA_HOURS = 720;
     private final ClosingMapper mapper;
     private final IdentityService identity;
     private final AttachmentService attachments;
@@ -42,7 +40,7 @@ class ClosingService {
     ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, IssueNoticePublisher notices,
                    Clock clock,
                    @Value("${chainstore.issue.sla-hours}") int issueSlaHours) {
-        if (issueSlaHours < MIN_ISSUE_SLA_HOURS || issueSlaHours > MAX_ISSUE_SLA_HOURS) {
+        if (issueSlaHours < IssueDeadline.MIN_SLA_HOURS || issueSlaHours > IssueDeadline.MAX_SLA_HOURS) {
             throw new IllegalArgumentException("异常处理时限须为 1 至 720 小时");
         }
         this.mapper = mapper;
@@ -104,8 +102,8 @@ class ClosingService {
             throw conflict("本轮巡检尚未开始");
         }
 
-        var items = mapper.items(id);
-        var submissions = new HashMap<String, ItemSubmission>();
+        List<InspectionItem> items = mapper.items(id);
+        HashMap<String, ItemSubmission> submissions = new HashMap<>();
         for (ItemSubmission submitted : request.items()) {
             if (submissions.putIfAbsent(submitted.itemId(), submitted) != null) {
                 throw badRequest("检查项不能重复提交");
@@ -114,35 +112,30 @@ class ClosingService {
         if (submissions.size() != items.size()) {
             throw badRequest("请提交该检查的全部检查项");
         }
-        for (var item : items) {
-            var submitted = submissions.get(item.id());
+        for (InspectionItem item : items) {
+            ItemSubmission submitted = submissions.get(item.id());
             if (submitted == null) {
                 throw badRequest("检查项不属于该检查");
             }
-            if (submitted.result() == Result.FAIL) {
-                if (!StringUtils.hasText(submitted.note())) {
-                    throw badRequest("请填写异常检查项「" + item.title() + "」的说明");
-                }
-                if (item.requiresPhotoOnFailure() && !StringUtils.hasText(submitted.attachmentId())) {
-                    throw badRequest("异常检查项「" + item.title() + "」需要现场照片");
-                }
-            }
+            submissions.put(item.id(), InspectionItemRules.evaluate(item, submitted));
         }
 
-        var storeId = check.storeId();
+        String storeId = check.storeId();
         // 同时绑定多张照片时固定加锁顺序，避免两份检查互相等待照片锁。
-        request.items().stream().map(ItemSubmission::attachmentId).filter(attachmentId -> attachmentId != null).sorted()
+        submissions.values().stream().map(ItemSubmission::attachmentId).filter(attachmentId -> attachmentId != null).sorted()
             .forEach(attachmentId -> attachments.claim(attachmentId, actor, storeId));
 
-        var at = now();
+        OffsetDateTime at = now();
         requireUpdated(mapper.submitInspection(id, actor.id(), at));
-        for (var item : items) {
-            var submitted = submissions.get(item.id());
+        for (InspectionItem item : items) {
+            ItemSubmission submitted = submissions.get(item.id());
             requireUpdated(mapper.saveItem(submitted));
             if (submitted.result() == Result.FAIL && item.createsIssue()) {
                 String issueId = UUID.randomUUID().toString();
-                // 创建时固化截止时间，后续人员和状态变化沿用同一时限。
-                mapper.createIssue(issueId, item.id(), null, storeId, actor.id(), check.shiftId(), at.plusHours(issueSlaHours));
+                // 建单采用已派快照的等级和时限，后续模板及人员变动不影响截止时间。
+                int hours = item.issueSlaHours() == null ? issueSlaHours : item.issueSlaHours();
+                mapper.createIssue(issueId, item.id(), null, storeId, actor.id(), check.shiftId(), at.plusHours(hours),
+                    item.severity());
                 mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, submitted.note());
             }
         }
@@ -192,7 +185,8 @@ class ClosingService {
         OffsetDateTime at = now();
         String issueId = UUID.randomUUID().toString();
         mapper.insertReport(issueId, storeId, actor.id(), identity.businessDate(store, at.toInstant()), at, request);
-        mapper.createIssue(issueId, null, issueId, storeId, request.accountId(), request.shiftId(), at.plusHours(issueSlaHours));
+        mapper.createIssue(issueId, null, issueId, storeId, request.accountId(), request.shiftId(), at.plusHours(issueSlaHours),
+            IssueSeverity.NORMAL);
         mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, request.note());
         if (actor.role() == Role.MANAGER) {
             notices.reportAssigned(issueId, storeId, request.accountId(), at);
@@ -449,7 +443,7 @@ class ClosingService {
         boolean overdue = open && IssueDeadline.isOverdue(issue.dueAt(), at);
         long overdueMinutes = overdue ? IssueDeadline.overdueMinutes(issue.dueAt(), at) : 0;
         return new IssueSummary(issue.id(), issue.code(), issue.source(), issue.title(), issue.storeId(), issue.storeName(),
-            issue.storeZoneId(), issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
+            issue.storeZoneId(), issue.businessDate(), issue.status(), issue.severity(), new Actor(issue.assigneeId(), issue.assigneeName()),
             issue.dueAt(), overdue, overdueMinutes, issue.latestDecision() == Decision.RETURN, actions);
     }
 
@@ -461,7 +455,8 @@ class ClosingService {
             : List.<ReassignmentTarget>of();
         var summary = issueSummary(actor, issue, shifts, !assignees.isEmpty(), now());
         InspectionLink link = issue.source() == IssueSource.INSPECTION
-            ? new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title()) : null;
+            ? new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title(), issue.reading(), issue.unit(),
+                issue.minValue(), issue.maxValue()) : null;
         var found = new Found(issue.foundNote(), issue.foundAttachmentId(),
             new Actor(issue.foundById(), issue.foundByName()), issue.foundAt());
         var latest = mapper.latestHandover(issue.id());

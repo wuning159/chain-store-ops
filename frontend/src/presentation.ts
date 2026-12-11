@@ -1,4 +1,4 @@
-import type { InspectionStatus, InspectionSummary, InspectionType, IssueSummary } from './api'
+import type { ChecklistItem, InspectionResult, InspectionStatus, InspectionSummary, InspectionType, IssueSeverity, IssueSummary } from './api'
 
 const DEFAULT_ZONE = 'Asia/Shanghai'
 const dateTimeOptions = {
@@ -8,6 +8,9 @@ const dateTimeOptions = {
 const defaultDateTime = new Intl.DateTimeFormat('zh-CN', { ...dateTimeOptions, timeZone: DEFAULT_ZONE })
 const dateTimeFormats = new Map([[DEFAULT_ZONE, defaultDateTime]])
 export const INSPECTION_REFRESH_MS = 30_000
+export const INSPECTION_DECIMAL_PATTERN = '-?[0-9]{1,9}(?:\\.[0-9]{1,3})?'
+const inspectionDecimal = new RegExp(`^${INSPECTION_DECIMAL_PATTERN}$`)
+export const ISSUE_SEVERITY_NAMES: Record<IssueSeverity, string> = { NORMAL: '一般', HIGH: '较高', CRITICAL: '严重' }
 
 export function formatDateTime(value: string | null | undefined, timeZone = DEFAULT_ZONE) {
   if (!value) return '—'
@@ -29,6 +32,20 @@ export function inspectionTypeName(type: InspectionType) {
 
 export function inspectionStatus(status: InspectionStatus) {
   return { UPCOMING: '待开始', PENDING: '未提交', OVERDUE: '逾期未交', SUBMITTED: '已提交' }[status]
+}
+
+export function inspectionResultName(result: InspectionResult | null) {
+  return result ? { PASS: '正常', FAIL: '异常', NOT_APPLICABLE: '不适用' }[result] : '未填报'
+}
+
+export function isInspectionDecimal(value: string) {
+  return inspectionDecimal.test(value)
+}
+
+export function inspectionRange({ minValue, maxValue, unit }: Pick<ChecklistItem, 'minValue' | 'maxValue' | 'unit'>) {
+  if (minValue == null && maxValue == null) return '—'
+  const bound = minValue == null ? `≤ ${maxValue}` : maxValue == null ? `≥ ${minValue}` : `${minValue} 至 ${maxValue}`
+  return unit ? `${bound} ${unit}` : bound
 }
 
 export function inspectionWindow(item: InspectionSummary) {

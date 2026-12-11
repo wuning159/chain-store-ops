@@ -1,15 +1,20 @@
 package cn.chainstore.ops.closing;
 
+import cn.chainstore.ops.closing.ClosingApi.InputType;
 import cn.chainstore.ops.closing.ClosingApi.InspectionType;
+import cn.chainstore.ops.closing.ClosingApi.IssueSeverity;
 import cn.chainstore.ops.closing.RoutineRounds.TimeWindow;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -17,6 +22,7 @@ final class PlanningApi {
     private static final int MAX_TEXT = 100;
     private static final int MAX_ITEMS = 100;
     private static final int MAX_ID = 64;
+    private static final int MAX_UNIT_LENGTH = 16;
     static final int DAYS_PER_WEEK = 7;
     static final int MAX_MONTH_DAY = 31;
 
@@ -47,7 +53,20 @@ final class PlanningApi {
     record TemplateItem(@NotBlank(message = "请输入检查项名称") @Size(max = MAX_TEXT) String title,
                         @NotBlank(message = "请输入检查区域") @Size(max = MAX_TEXT) String area,
                         @NotNull(message = "请选择是否生成异常单") Boolean createsIssue,
-                        @NotNull(message = "请选择异常时是否需要照片") Boolean requiresPhotoOnFailure) {}
+                        @NotNull(message = "请选择异常时是否需要照片") Boolean requiresPhotoOnFailure,
+                        InputType inputType, @Size(max = MAX_UNIT_LENGTH, message = "读数单位最多 16 个字符") String unit,
+                        @Pattern(regexp = InspectionItemRules.DECIMAL_PATTERN, message = "下限须为最多 9 位整数和 3 位小数的十进制数") String minValue,
+                        @Pattern(regexp = InspectionItemRules.DECIMAL_PATTERN, message = "上限须为最多 9 位整数和 3 位小数的十进制数") String maxValue,
+                        Boolean allowNotApplicable, IssueSeverity severity,
+                        @Digits(integer = 3, fraction = 0, message = "处理时限须填写整数小时")
+                        @Min(value = IssueDeadline.MIN_SLA_HOURS, message = "处理时限最少 1 小时")
+                        @Max(value = IssueDeadline.MAX_SLA_HOURS, message = "处理时限最多 720 小时") BigDecimal issueSlaHours) {
+        TemplateItem {
+            if (inputType == null) inputType = InputType.PASS_FAIL;
+            if (allowNotApplicable == null) allowNotApplicable = false;
+            if (severity == null) severity = IssueSeverity.NORMAL;
+        }
+    }
 
     record TemplateInput(@NotBlank(message = "请输入模板名称") @Size(max = MAX_TEXT) String title,
                          @NotEmpty(message = "请至少添加一条检查项") @Size(max = MAX_ITEMS)

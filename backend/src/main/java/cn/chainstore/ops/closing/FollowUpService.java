@@ -47,7 +47,7 @@ class FollowUpService {
             status, overdueOnly, at);
         var issues = result.getRecords().stream().map(i ->
             new OpenIssue(i.id(), i.code(), i.source(), i.title(), i.storeId(), i.storeName(), i.storeZoneId(), i.businessDate(),
-                i.status(), new Actor(i.assigneeId(), i.assigneeName()), i.dueAt(), IssueDeadline.isOverdue(i.dueAt(), at),
+                i.status(), i.severity(), new Actor(i.assigneeId(), i.assigneeName()), i.dueAt(), IssueDeadline.isOverdue(i.dueAt(), at),
                 IssueDeadline.overdueMinutes(i.dueAt(), at))).toList();
         return new Board(at, stores, issues, result.getTotal(), result.getCurrent(), PAGE_SIZE);
     }

@@ -5,9 +5,12 @@ import { api, ApiError, messageFor, type InspectionDetail } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
 import { clearInspectionDraft, inspectionDraftKey, readInspectionDraft, saveInspectionDraft, type InspectionDraftItem } from '../inspectionDraft'
-import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow } from '../presentation'
+import {
+  formatDateTime, INSPECTION_REFRESH_MS, inspectionRange, inspectionResultName, inspectionStatus,
+  inspectionTypeName, inspectionWindow, isInspectionDecimal,
+} from '../presentation'
 
-type DraftItem = InspectionDetail['items'][number] & { localFile: File | null; uploading: boolean }
+type DraftItem = InspectionDetail['items'][number] & { notApplicableNote: string; localFile: File | null; uploading: boolean }
 type DraftStatus = 'empty' | 'saving' | 'saved' | 'error'
 
 const props = defineProps<{ accountId: string }>()
@@ -30,8 +33,8 @@ let saveSequence = 0
 let disposed = false
 
 function draftSnapshot(): InspectionDraftItem[] {
-  return draftItems.value.map(({ id, result, note, attachmentId, localFile }) => ({
-    id, result, note: note ?? '', attachmentId, localFile,
+  return draftItems.value.map(({ id, result, reading, note, notApplicableNote, attachmentId, localFile }) => ({
+    id, result, reading, note: note ?? '', notApplicableNote, attachmentId, localFile,
   }))
 }
 
@@ -54,7 +57,9 @@ function showInspection(detail: InspectionDetail, drafts: InspectionDraftItem[] 
     return {
       ...item,
       result: draft ? draft.result : item.result,
+      reading: draft?.reading ?? item.reading,
       note: (draft ? draft.note : item.note) ?? '',
+      notApplicableNote: draft?.notApplicableNote ?? '',
       attachmentId: (draft ? draft.attachmentId : item.attachmentId) ?? null,
       localFile: draft?.localFile ?? null,
       uploading: false,
@@ -111,9 +116,30 @@ async function refresh() {
   }
 }
 
-function checkItemError(item: DraftItem) {
-  if (!item.result) return '请选择检查结果。'
-  if (item.result === 'FAIL') {
+function outcome(item: DraftItem) {
+  if (!canSubmit.value || item.inputType !== 'NUMERIC' || item.result === 'NOT_APPLICABLE') return item.result
+  const reading = item.reading?.trim() ?? ''
+  if (!isInspectionDecimal(reading)) return null
+  const value = Number(reading)
+  const below = item.minValue != null && value < Number(item.minValue)
+  const above = item.maxValue != null && value > Number(item.maxValue)
+  return below || above ? 'FAIL' : 'PASS'
+}
+
+function markNotApplicable(item: DraftItem, event: Event) {
+  item.result = (event.target as HTMLInputElement).checked ? 'NOT_APPLICABLE' : null
+}
+
+function checkItemError(item: DraftItem, result = outcome(item)) {
+  if (!result) {
+    if (item.inputType !== 'NUMERIC') return '请选择检查结果。'
+    return item.reading?.trim() ? '读数最多 9 位整数和 3 位小数。' : '请填写读数。'
+  }
+  if (result === 'NOT_APPLICABLE') {
+    if (item.allowNotApplicable !== true) return '此检查项须填写实际结果。'
+    if (!item.notApplicableNote.trim()) return '请填写不适用原因。'
+  }
+  if (result === 'FAIL') {
     if (!item.note?.trim()) return '请填写异常情况说明。'
     if (item.localFile && !item.attachmentId) return '请先上传已选照片。'
     if (item.requiresPhotoOnFailure && !item.attachmentId) return '请上传现场照片。'
@@ -127,16 +153,18 @@ async function submit() {
   submitError.value = ''
   const items: Parameters<typeof api.submitInspection>[1]['items'] = []
   for (const item of draftItems.value) {
-    if (!item.result || checkItemError(item)) {
+    const result = outcome(item)
+    if (!result || checkItemError(item, result)) {
       await nextTick()
       document.getElementById(`check-error-${item.id}`)?.focus()
       return
     }
     items.push({
       itemId: item.id,
-      result: item.result,
-      note: item.result === 'FAIL' ? item.note?.trim() ?? '' : null,
-      attachmentId: item.result === 'FAIL' ? item.attachmentId : null,
+      // 数值只发送实际读数，最终结果由服务端依据检查单快照计算。
+      ...(item.inputType === 'NUMERIC' && result !== 'NOT_APPLICABLE' ? { reading: item.reading?.trim() } : { result }),
+      note: result === 'NOT_APPLICABLE' ? item.notApplicableNote.trim() : result === 'FAIL' ? item.note?.trim() ?? '' : null,
+      attachmentId: result === 'FAIL' ? item.attachmentId : null,
     })
   }
 
@@ -210,7 +238,7 @@ onUnmounted(() => {
       <form v-else class="inspection-form" :aria-busy="reading || submitting" novalidate @submit.prevent="submit">
         <div v-if="canSubmit" class="inspection-progress">
           <strong>检查项目</strong>
-          <span>已填 {{ draftItems.filter((item) => item.result).length }} / {{ draftItems.length }} 项</span>
+          <span>已填 {{ draftItems.filter(outcome).length }} / {{ draftItems.length }} 项</span>
         </div>
         <p v-if="canSubmit && !online" class="notice" role="status">当前离线，已打开的检查仍可填写，联网后再上传和提交。</p>
         <p v-if="canSubmit && draftStatus === 'error'" class="notice error" role="alert">草稿保存失败，请勿关闭此页面。</p>
@@ -222,7 +250,7 @@ onUnmounted(() => {
           v-for="(item, index) in draftItems"
           :key="item.id"
           class="surface inspection-item"
-          :class="{ 'inspection-item-failed': item.result === 'FAIL' }"
+          :class="{ 'inspection-item-failed': outcome(item) === 'FAIL' }"
         >
           <div class="inspection-item-heading">
             <div class="inspection-item-name">
@@ -234,26 +262,52 @@ onUnmounted(() => {
             </div>
 
             <fieldset
-              v-if="canSubmit"
+              v-if="canSubmit && (item.inputType !== 'NUMERIC' || item.allowNotApplicable === true)"
               class="inspection-result"
               :aria-labelledby="`check-title-${item.id}`"
               :disabled="submitting || reading || item.uploading"
             >
-              <label class="inspection-choice normal">
-                <input v-model="item.result" type="radio" :name="`check-result-${item.id}`" value="PASS" />
-                <span>正常</span>
-              </label>
-              <label class="inspection-choice abnormal">
-                <input v-model="item.result" type="radio" :name="`check-result-${item.id}`" value="FAIL" />
-                <span>异常</span>
+              <template v-if="item.inputType !== 'NUMERIC'">
+                <label class="inspection-choice normal">
+                  <input v-model="item.result" type="radio" :name="`check-result-${item.id}`" value="PASS" />
+                  <span>正常</span>
+                </label>
+                <label class="inspection-choice abnormal">
+                  <input v-model="item.result" type="radio" :name="`check-result-${item.id}`" value="FAIL" />
+                  <span>异常</span>
+                </label>
+              </template>
+              <label v-if="item.allowNotApplicable === true" class="inspection-choice not-applicable">
+                <input v-if="item.inputType === 'NUMERIC'" type="checkbox" :checked="item.result === 'NOT_APPLICABLE'" @change="markNotApplicable(item, $event)" />
+                <input v-else v-model="item.result" type="radio" :name="`check-result-${item.id}`" value="NOT_APPLICABLE" />
+                <span>不适用</span>
               </label>
             </fieldset>
-            <span v-else class="badge" :class="item.result === 'PASS' ? 'inspection-submitted' : item.result === 'FAIL' ? 'inspection-overdue' : ''">
-              {{ item.result === 'PASS' ? '正常' : item.result === 'FAIL' ? '异常' : '未填报' }}
+            <span v-else-if="!canSubmit" class="badge" :class="item.result === 'PASS' ? 'inspection-submitted' : item.result === 'FAIL' ? 'inspection-overdue' : ''">
+              {{ inspectionResultName(item.result) }}
             </span>
           </div>
 
-          <div v-if="canSubmit && item.result === 'FAIL'" class="inspection-item-details">
+          <div v-if="item.inputType === 'NUMERIC'" class="inspection-item-details">
+            <p v-if="!canSubmit && item.reading != null" class="inspection-saved-note">原读数 {{ item.reading }} {{ item.unit }}</p>
+            <p :id="`check-range-${item.id}`" class="inspection-saved-note">合格范围 {{ inspectionRange(item) }}</p>
+            <template v-if="canSubmit && item.result !== 'NOT_APPLICABLE'">
+              <label class="inspection-note" :for="`check-reading-${item.id}`">读数（{{ item.unit }}）</label>
+              <input :id="`check-reading-${item.id}`" v-model="item.reading" type="text"
+                :aria-describedby="`check-range-${item.id}`" :disabled="submitting || reading || item.uploading" />
+              <p class="inspection-preview" aria-live="polite">
+                <span v-if="outcome(item)" class="badge" :class="outcome(item) === 'PASS' ? 'inspection-submitted' : 'inspection-overdue'">
+                  {{ outcome(item) === 'PASS' ? '在合格范围内' : '超出合格范围' }}
+                </span>
+              </p>
+            </template>
+          </div>
+
+          <div v-if="canSubmit && item.result === 'NOT_APPLICABLE'" class="inspection-item-details">
+            <label class="inspection-note" :for="`check-note-${item.id}`">不适用原因 <span aria-hidden="true">*</span></label>
+            <textarea :id="`check-note-${item.id}`" v-model="item.notApplicableNote" rows="3" required :disabled="submitting || reading"></textarea>
+          </div>
+          <div v-else-if="canSubmit && outcome(item) === 'FAIL'" class="inspection-item-details">
             <label class="inspection-note" :for="`check-note-${item.id}`">异常情况说明 <span aria-hidden="true">*</span></label>
             <textarea
               :id="`check-note-${item.id}`"
@@ -276,7 +330,7 @@ onUnmounted(() => {
             />
           </div>
           <div v-else-if="!canSubmit && (item.note || item.attachmentId || item.issueId)" class="inspection-item-details">
-            <p v-if="item.note" class="inspection-saved-note">{{ item.note }}</p>
+            <p v-if="item.note" class="inspection-saved-note"><strong v-if="item.result === 'NOT_APPLICABLE'">不适用原因 </strong>{{ item.note }}</p>
             <EvidencePhoto v-if="item.attachmentId" :attachment-id="item.attachmentId" label="异常现场照片" />
             <RouterLink v-if="item.issueId" class="btn inspection-link" :to="`/issues/${encodeURIComponent(item.issueId)}`">
               查看关联异常 →
@@ -457,6 +511,13 @@ onUnmounted(() => {
   background: var(--status-danger-bg);
   color: var(--status-danger-fg);
 }
+
+.inspection-choice.not-applicable input:checked + span {
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+}
+
+.inspection-preview { margin: 0; }
 
 .inspection-item-details {
   display: grid;

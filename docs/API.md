@@ -33,7 +33,17 @@
 | `PUT /api/planning/stores/{storeId}/exemptions/{businessDate}` | `{kind}`，登记或更新停业／免检。允许当前及未来营业日 |
 | `DELETE /api/planning/stores/{storeId}/exemptions/{businessDate}` | 撤销尚未进行派单计算的未来营业日的停业／免检，无请求体 |
 
-模板列表提供最新 `version`、`title` 和 `items`。检查项字段为 `title`、`area`、`createsIssue` 和 `requiresPhotoOnFailure`。计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn`、`endsBefore` 和 `inspectionType`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
+模板列表提供最新 `version`、`title` 和 `items`。模板项包含 `title`、`area`、`createsIssue`、`requiresPhotoOnFailure` 和下列规则。发布模板和创建新版使用同样的字段。
+
+| 模板项规则 | 含义 |
+| --- | --- |
+| `inputType` | `PASS_FAIL` 为正常／异常，省略时沿用该类型。`NUMERIC` 为数值读数，须设置 `createsIssue: true`。 |
+| `unit`, `minValue`, `maxValue` | 数值项单位 1 至 16 字符，至少提供一个阈值。双边阈值允许相等。阈值用普通十进制字符串，支持负值，最多 9 位整数和 3 位小数。正常／异常项省略这些字段或传 `null`。 |
+| `allowNotApplicable` | 启用不适用，默认 `false`。 |
+| `severity` | `NORMAL`（一般）、`HIGH`（较高）、`CRITICAL`（严重），默认 `NORMAL`。 |
+| `issueSlaHours` | 从建单时刻开始计算的实际小时数，为 1 至 720 的整数。省略或传 `null` 时沿用全局异常时限。关闭异常建单时等级使用 `NORMAL` 且该字段为空。 |
+
+计划列表提供 `id`、`storeId`、`shiftId`、`templateId`、`title`、`version`、`startsOn`、`revisionStartsOn`、`endsBefore` 和 `inspectionType`。`version` 与 `revisionStartsOn` 对应计划有效期内最新安排的版本及其生效日，`endsBefore` 为首个停止下发的营业日。预置演示计划的 `templateId` 为空。
 
 `inspectionType` 为 `OPENING`（开店）、`ROUTINE`（营业中巡检）或 `CLOSING`（闭店）。创建计划时省略该字段则按闭店计划处理。营业中巡检的 `rounds` 为 1 至 12 个 `{name,startsAt,endsAt}`，名称在计划内唯一，时间使用门店本地 `HH:mm`。时间窗口在一个营业日内且互不重叠。计划列表返回 `rounds`，开店和闭店计划返回空数组。写入成功返回 `204`。同一模板、门店、班次和检查类型的生效日期重叠时返回 `409`。
 
@@ -45,9 +55,9 @@
 
 总部和店长通过 `GET /api/follow-up` 查询跨营业日未结异常。支持可选的 `storeId`、`status`（`AWAITING_ACCEPTANCE`、`IN_PROGRESS` 或 `AWAITING_REVIEW`）、`overdueOnly`（默认 `false`）和 `page`（从 1 开始）。总部访问所属组织，店长访问本店。列表按截止时间升序排列，每页 30 项。
 
-返回 `{asOf,stores,issues,total,page,pageSize}`。`stores` 包含可见门店的 `storeId`、`storeName`、`storeZoneId`、`openCount`、`overdueCount`、`awaitingAcceptance`、`inProgress`、`awaitingReview` 和 `maxOverdueMinutes`。汇总覆盖所有可见门店，列表筛选和分页只影响 `issues` 与 `total`。`issues` 每项为 `{id,code,title,storeId,storeName,storeZoneId,businessDate,status,assignee,dueAt,overdue,overdueMinutes}`。
+返回 `{asOf,stores,issues,total,page,pageSize}`。`stores` 包含可见门店的 `storeId`、`storeName`、`storeZoneId`、`openCount`、`overdueCount`、`awaitingAcceptance`、`inProgress`、`awaitingReview` 和 `maxOverdueMinutes`。汇总覆盖所有可见门店，列表筛选和分页只影响 `issues` 与 `total`。`issues` 每项为 `{id,code,source,title,storeId,storeName,storeZoneId,businessDate,status,severity,assignee,dueAt,overdue,overdueMinutes}`。
 
-跟进列表、`IssueSummary` 和详情均返回来源 `source`（`INSPECTION` 或 `AD_HOC`）、`storeZoneId`、`dueAt`、`overdue` 和 `overdueMinutes`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
+跟进列表、`IssueSummary` 和详情均返回来源 `source`（`INSPECTION` 或 `AD_HOC`）、`storeZoneId`、`severity`、`dueAt`、`overdue` 和 `overdueMinutes`。等级和截止时间在建单时确定。随手报及历史异常的默认等级为 `NORMAL`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
 
 本店店长通过 `POST /api/issues/{id}/follow-ups` 提交 `{note}`。在开放的异常单中，`allowedActions` 包含 `FOLLOW_UP`。成功返回最新异常详情，时间线新增 `FOLLOW_UP_NOTED`，保留原负责人、状态和截止时间。异常已关闭时返回 `409`。
 
@@ -115,10 +125,12 @@
 
 | 接口 | 请求与响应 |
 | --- | --- |
-| `GET /api/inspections/{id}` | 返回 `InspectionSummary` 的全部字段和 `items`。检查项 `{id, title, area, createsIssue, requiresPhotoOnFailure, result, note, attachmentId, issueId}`。未填的结果为空。 |
-| `POST /api/inspections/{id}/submit` | 请求 `{items: [{itemId, result, note, attachmentId}]}`。结果 `PASS` 或 `FAIL`。返回提交后的详情，异常项包含生成的 `issueId`。 |
+| `GET /api/inspections/{id}` | 返回 `InspectionSummary` 的全部字段和 `items`。每项含模板项规则及 `{id,result,note,attachmentId,issueId,reading}`。未填写的结果和读数为 `null`。 |
+| `POST /api/inspections/{id}/submit` | 请求 `{items:[{itemId,result,note,attachmentId,reading}]}`。服务端按已派快照校验并返回提交后的详情，生成异常的项返回 `issueId`。 |
 | `POST /api/attachments` | multipart 字段 `storeId` 和 `file`。返回 `{id, fileName, contentType, size}`。 |
 | `GET /api/attachments/{id}/content` | 返回鉴权后的文件内容。 |
+
+提交时应包含所有检查项，每项一次。正常／异常项传 `result: PASS` 或 `FAIL`，读数留空。数值项填 `reading` 十进制字符串，`result` 省略或传 `null`。服务端按含边界的阈值判定 `PASS` 或 `FAIL`。异常项均须提交说明，按 `requiresPhotoOnFailure` 校验照片。允许不适用的项可传 `result: NOT_APPLICABLE` 和非空 `note`，读数及照片须为空。旧格式的 `PASS` 或 `FAIL` 请求可继续提交原有检查。
 
 后台任务领取超过保留期的未绑定照片后，查看或在检查、整改中提交该附件 ID 均返回 `404`，调用方可重新上传。已经绑定到业务记录的照片沿用现有读取规则。
 
@@ -138,12 +150,12 @@ Web 端压缩后仍使用相同的 multipart 上传接口。检查草稿保存�
 ### 单据和流转
 
 异常列表项 `IssueSummary`：
-`{id, code, title, storeId, storeName, businessDate, status, assignee, reworkRequired, allowedActions}`。
+`{id, code, source, title, storeId, storeName, storeZoneId, businessDate, status, severity, assignee, dueAt, overdue, overdueMinutes, reworkRequired, allowedActions}`。
 人员摘要 `Actor` 为 `{id, displayName}`。状态为 `IN_PROGRESS`、`AWAITING_ACCEPTANCE`、`AWAITING_REVIEW`、`CLOSED`。
 
 异常详情在 `IssueSummary` 之外增加以下字段：
 
-- `source` 表示来源。`inspection: {id, itemId, itemTitle}` 供检查异常追溯原检查项，随手报为 `null`。`area` 是发现区域。
+- `inspection: {id,itemId,itemTitle,reading,unit,minValue,maxValue}` 供检查异常追溯当时的读数与阈值。普通检查异常的数值字段为空，随手报的整个 `inspection` 为 `null`。`area` 是发现区域。
 - `found: {note, attachmentId, by, at}`，其中 `by` 为 `Actor`。
 - `handover: {id, targetShiftId, targetShiftName, done, next, requestedBy, requestedAt, acceptedBy, acceptedAt}` 或空。`handoverTargets` 每项 `{id, name}`。
 - `attempts` 每项 `{id, sequence, note, attachmentId, submittedBy, submittedAt, review}`，`review` 为空或 `{decision, reason, reviewedBy, reviewedAt}`。决议为 `APPROVE` 或 `RETURN`。

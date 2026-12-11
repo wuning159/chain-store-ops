@@ -24,7 +24,8 @@ interface ClosingMapper {
                  OffsetDateTime dueAt, String assigneeId, String assigneeName, String assigneeShiftId,
                  String foundNote, String foundAttachmentId, String foundById,
                  String foundByName, OffsetDateTime foundAt, String pendingShiftId, String latestAttemptId,
-                 int latestSequence, Decision latestDecision) {}
+                 int latestSequence, Decision latestDecision, IssueSeverity severity, String reading, String unit,
+                 String minValue, String maxValue) {}
     record HandoverRow(String id, String targetShiftId, String targetShiftName, String done, String next,
                        String requestedById, String requestedByName, OffsetDateTime requestedAt, String acceptedById,
                        String acceptedByName, OffsetDateTime acceptedAt, OffsetDateTime cancelledAt) {}
@@ -68,7 +69,7 @@ interface ClosingMapper {
                      @Param("request") ReportRequest request);
     int createIssue(@Param("id") String id, @Param("itemId") String itemId, @Param("reportId") String reportId,
                     @Param("storeId") String storeId, @Param("accountId") String accountId, @Param("shiftId") String shiftId,
-                    @Param("dueAt") OffsetDateTime dueAt);
+                    @Param("dueAt") OffsetDateTime dueAt, @Param("severity") IssueSeverity severity);
     int moveIssue(@Param("id") String id, @Param("expected") IssueStatus expected,
                   @Param("status") IssueStatus status, @Param("assigneeId") String assigneeId,
                   @Param("assigneeShiftId") String assigneeShiftId);

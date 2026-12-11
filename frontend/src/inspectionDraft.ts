@@ -8,7 +8,9 @@ const RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 export interface InspectionDraftItem {
   id: string
   result: InspectionResult | null
+  reading?: string | null
   note: string
+  notApplicableNote?: string
   attachmentId: string | null
   localFile: File | null
 }

@@ -4,13 +4,15 @@ import {
   api, messageFor, type ChecklistItem, type ChecklistPlan, type ChecklistTemplate,
   type PlanFields, type PlanningWorkspace, type RoutineRound, type StoreExemption,
 } from '../api'
-import { inspectionTypeName } from '../presentation'
+import { INSPECTION_DECIMAL_PATTERN, ISSUE_SEVERITY_NAMES, inspectionTypeName } from '../presentation'
 
 type Editor = 'checklist' | 'publish' | 'version' | 'stop' | 'exemption' | 'remove-exemption'
 type DraftItem = ChecklistItem & { key: number }
 
 const MAX_ITEMS = 100
 const MAX_TEXT_LENGTH = 100
+const MAX_UNIT_LENGTH = 16
+const MAX_ISSUE_SLA_HOURS = 720
 const MAX_ROUNDS = 12
 const MAX_ROUND_NAME_LENGTH = 60
 const MAX_MONTH_DAY = 31
@@ -107,15 +109,28 @@ async function open(mode: Editor) {
 }
 
 function addItem() {
-  items.value.push({ key: nextItemKey++, title: '', area: '', createsIssue: true, requiresPhotoOnFailure: false })
+  items.value.push({
+    key: nextItemKey++, title: '', area: '', createsIssue: true, requiresPhotoOnFailure: false,
+    inputType: 'PASS_FAIL', severity: 'NORMAL',
+  })
 }
 
 function editTemplate(template?: ChecklistTemplate) {
   templateToEdit.value = template
   templateTitle.value = template?.title ?? ''
-  items.value = template?.items.map(item => ({ ...item, key: nextItemKey++ })) ?? []
+  items.value = template?.items.map(item => ({
+    ...item, key: nextItemKey++, inputType: item.inputType ?? 'PASS_FAIL', severity: item.severity ?? 'NORMAL',
+  })) ?? []
   if (!items.value.length) addItem()
   void open('checklist')
+}
+
+function updateItemIssueRule(item: DraftItem) {
+  if (item.inputType === 'NUMERIC') item.createsIssue = true
+  if (!item.createsIssue) {
+    item.severity = 'NORMAL'
+    item.issueSlaHours = null
+  }
 }
 
 function selectStore() {
@@ -160,11 +175,34 @@ async function save() {
   try {
     switch (editor.value) {
       case 'checklist': {
-        const payload = {
-          title: templateTitle.value,
-          items: items.value.map(({ title, area, createsIssue, requiresPhotoOnFailure }) =>
-            ({ title, area, createsIssue, requiresPhotoOnFailure })),
+        const fields: ChecklistItem[] = []
+        for (const item of items.value) {
+          const { title, area, createsIssue, requiresPhotoOnFailure } = item
+          const field: ChecklistItem = { title, area, createsIssue, requiresPhotoOnFailure }
+          if (item.inputType === 'NUMERIC') {
+            const minValue = item.minValue?.trim() || null
+            const maxValue = item.maxValue?.trim() || null
+            if (minValue == null && maxValue == null) {
+              saveError.value = `${title} · 请至少填写一个数值限值。`
+              return
+            }
+            if (minValue != null && maxValue != null && Number(minValue) > Number(maxValue)) {
+              saveError.value = `${title} · 合格下限不能大于上限。`
+              return
+            }
+            Object.assign(field, { inputType: item.inputType, unit: item.unit?.trim(), minValue, maxValue, createsIssue: true })
+          }
+          if (item.allowNotApplicable === true) field.allowNotApplicable = true
+          if (field.createsIssue) {
+            if (item.severity && item.severity !== 'NORMAL') field.severity = item.severity
+            if (item.issueSlaHours) field.issueSlaHours = item.issueSlaHours
+          } else {
+            field.severity = 'NORMAL'
+            field.issueSlaHours = null
+          }
+          fields.push(field)
         }
+        const payload = { title: templateTitle.value, items: fields }
         const original = templateToEdit.value
         if (original) await api.reviseChecklist(original.id, { ...payload, expectedVersion: original.version })
         else await api.createChecklist(payload)
@@ -351,12 +389,49 @@ onMounted(load)
                   所属区域
                   <input v-model.trim="item.area" :maxlength="MAX_TEXT_LENGTH" required>
                 </label>
+                <label>
+                  填报方式
+                  <select v-model="item.inputType" @change="updateItemIssueRule(item)">
+                    <option value="PASS_FAIL">正常／异常</option>
+                    <option value="NUMERIC">数值读数</option>
+                  </select>
+                </label>
               </div>
+              <div v-if="item.inputType === 'NUMERIC'" class="item-fields item-options">
+                <label>
+                  计量单位
+                  <input v-model.trim="item.unit" :maxlength="MAX_UNIT_LENGTH" placeholder="如 °C" required>
+                </label>
+                <label>
+                  合格下限
+                  <input v-model.trim="item.minValue" :pattern="INSPECTION_DECIMAL_PATTERN" title="最多 9 位整数和 3 位小数">
+                </label>
+                <label>
+                  合格上限
+                  <input v-model.trim="item.maxValue" :pattern="INSPECTION_DECIMAL_PATTERN" title="最多 9 位整数和 3 位小数">
+                </label>
+              </div>
+              <p v-if="item.inputType === 'NUMERIC'" class="field-hint item-options">至少填写一个限值，达到限值时判定为正常。</p>
               <div class="row-actions item-options">
-                <label class="checkbox-row"><input v-model="item.createsIssue" type="checkbox"> 异常时建单</label>
+                <label class="checkbox-row">
+                  <input v-model="item.createsIssue" type="checkbox" :disabled="item.inputType === 'NUMERIC'" @change="updateItemIssueRule(item)"> 异常时建单
+                </label>
                 <label class="checkbox-row"><input v-model="item.requiresPhotoOnFailure" type="checkbox"> 异常时必拍照</label>
+                <label class="checkbox-row"><input v-model="item.allowNotApplicable" type="checkbox"> 允许填不适用</label>
                 <button class="btn remove-item" type="button" :disabled="items.length === 1"
                   :aria-label="'移除检查项 ' + (index + 1)" @click="items.splice(index, 1)">移除</button>
+              </div>
+              <div v-if="item.createsIssue" class="item-fields item-options">
+                <label>
+                  异常等级
+                  <select v-model="item.severity">
+                    <option v-for="(name, severity) in ISSUE_SEVERITY_NAMES" :key="severity" :value="severity">{{ name }}</option>
+                  </select>
+                </label>
+                <label>
+                  处理时限（小时）
+                  <input v-model.number="item.issueSlaHours" type="number" min="1" :max="MAX_ISSUE_SLA_HOURS" placeholder="留空沿用全局时限">
+                </label>
               </div>
             </fieldset>
             <button class="btn add-item" type="button" :disabled="items.length >= MAX_ITEMS" @click="addItem">添加检查项</button>

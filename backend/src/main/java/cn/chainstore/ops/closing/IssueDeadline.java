@@ -7,6 +7,9 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 
 final class IssueDeadline {
+    static final int MIN_SLA_HOURS = 1;
+    static final int MAX_SLA_HOURS = 720;
+
     private IssueDeadline() {}
 
     static OffsetDateTime timestamp(Clock clock) {

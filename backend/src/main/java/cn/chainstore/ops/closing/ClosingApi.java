@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -20,7 +21,9 @@ final class ClosingApi {
     enum InspectionStatus { UPCOMING, PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum IssueSource { INSPECTION, AD_HOC }
-    enum Result { PASS, FAIL }
+    enum InputType { PASS_FAIL, NUMERIC }
+    enum Result { PASS, FAIL, NOT_APPLICABLE }
+    enum IssueSeverity { NORMAL, HIGH, CRITICAL }
     enum Decision { APPROVE, RETURN }
     enum EventType {
         CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED, REASSIGNED,
@@ -61,19 +64,23 @@ final class ClosingApi {
 
     record InspectionItem(String id, String title, String area, boolean createsIssue,
                           boolean requiresPhotoOnFailure, Result result, String note, String attachmentId,
-                          String issueId) {}
+                          String issueId, InputType inputType, String unit, String minValue, String maxValue,
+                          boolean allowNotApplicable, IssueSeverity severity, Integer issueSlaHours, String reading) {}
 
     record InspectionSubmission(@NotEmpty(message = "请填写全部检查项") List<@NotNull @Valid ItemSubmission> items) {}
     record ItemSubmission(@NotBlank(message = "缺少检查项标识") String itemId,
-                          @NotNull(message = "请选择检查结果") Result result,
-                          @Size(max = MAX_NOTE_LENGTH, message = "检查说明过长") String note, String attachmentId) {}
+                          Result result, @Size(max = MAX_NOTE_LENGTH, message = "检查说明过长") String note,
+                          String attachmentId, @Pattern(regexp = InspectionItemRules.DECIMAL_PATTERN,
+                              message = "读数须为最多 9 位整数和 3 位小数的十进制数") String reading) {}
 
     record IssueSummary(String id, String code, IssueSource source, String title, String storeId, String storeName,
-                        String storeZoneId, LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt,
+                        String storeZoneId, LocalDate businessDate, IssueStatus status, IssueSeverity severity,
+                        Actor assignee, OffsetDateTime dueAt,
                         boolean overdue, long overdueMinutes, boolean reworkRequired, List<Action> allowedActions) {}
 
     record IssueDetail(String id, String code, IssueSource source, String title, String area, String storeId,
-                       String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status, Actor assignee,
+                       String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status,
+                       IssueSeverity severity, Actor assignee,
                        OffsetDateTime dueAt, boolean overdue,
                        long overdueMinutes, boolean reworkRequired, List<Action> allowedActions,
                        InspectionLink inspection, Found found, Handover handover, List<ShiftChoice> handoverTargets,
@@ -82,13 +89,15 @@ final class ClosingApi {
                     List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline,
                     List<ReassignmentTarget> reassignmentTargets) {
             this(summary.id(), summary.code(), summary.source(), summary.title(), area, summary.storeId(), summary.storeName(),
-                summary.storeZoneId(), summary.businessDate(), summary.status(), summary.assignee(), summary.dueAt(), summary.overdue(),
+                summary.storeZoneId(), summary.businessDate(), summary.status(), summary.severity(), summary.assignee(),
+                summary.dueAt(), summary.overdue(),
                 summary.overdueMinutes(), summary.reworkRequired(), summary.allowedActions(), inspection, found, handover,
                 targets, attempts, timeline, reassignmentTargets);
         }
     }
 
-    record InspectionLink(String id, String itemId, String itemTitle) {}
+    record InspectionLink(String id, String itemId, String itemTitle, String reading, String unit,
+                          String minValue, String maxValue) {}
     record Found(String note, String attachmentId, Actor by, OffsetDateTime at) {}
     record Handover(String id, String targetShiftId, String targetShiftName, String done, String next, Actor requestedBy,
                     OffsetDateTime requestedAt, Actor acceptedBy, OffsetDateTime acceptedAt, OffsetDateTime cancelledAt) {}

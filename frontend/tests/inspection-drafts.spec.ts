@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Account, InspectionDetail, IssueDetail } from '../src/api'
+import type { Account, api, InspectionDetail, IssueDetail } from '../src/api'
 
 const businessDate = '2026-12-11'
 const at = `${businessDate}T21:00:00+08:00`
@@ -19,7 +19,7 @@ function inspection(id: string): InspectionDetail {
   }
 }
 
-async function fixture(page: Page) {
+async function fixture(page: Page, submit?: (detail: InspectionDetail, items: Parameters<typeof api.submitInspection>[1]['items']) => void) {
   const primary = inspection('check-1')
   const second = inspection('check-2')
   const issue: IssueDetail = {
@@ -63,9 +63,13 @@ async function fixture(page: Page) {
       state.submitCalls++
       await state.holdSubmit
       if (state.failSubmit) return reply({ message: '提交失败' }, 503)
-      const [item] = request.postDataJSON().items
-      expect(item).toEqual({ itemId: 'mat', result: 'FAIL', note: '门垫边缘翘起', attachmentId: 'photo-1' })
-      Object.assign(primary.items[0]!, item)
+      const { items } = request.postDataJSON()
+      if (submit) submit(primary, items)
+      else {
+        const [item] = items
+        expect(item).toEqual({ itemId: 'mat', result: 'FAIL', note: '门垫边缘翘起', attachmentId: 'photo-1' })
+        Object.assign(primary.items[0]!, item)
+      }
       Object.assign(primary, { allowedActions: [], status: 'SUBMITTED', submittedAt: at })
       return reply(primary)
     }
@@ -140,6 +144,72 @@ test('断网选图和填写后刷新可恢复，联网上传后附件 ID 随草�
   await expect(page.getByText('已提交', { exact: true })).toBeVisible()
   expect(state.submitCalls).toBe(1)
   expect(uploads).toHaveLength(1)
+})
+
+test('填报数值边界和不适用原因，恢复草稿后保留原读数与历史结果', async ({ page }) => {
+  const { primary, state } = await fixture(page, (detail, items) => {
+    expect(items).toEqual([
+      { itemId: 'freezer', reading: '-17.999', note: '复测仍高于上限', attachmentId: 'photo-1' },
+      { itemId: 'fridge', result: 'NOT_APPLICABLE', note: '本班停用此冷柜', attachmentId: null },
+      { itemId: 'cooler', reading: '8', note: null, attachmentId: null },
+    ])
+    Object.assign(detail.items[0]!, items[0], { result: 'FAIL' })
+    Object.assign(detail.items[1]!, items[1])
+    Object.assign(detail.items[2]!, items[2], { result: 'PASS' })
+  })
+  const item = {
+    ...primary.items[0]!, inputType: 'NUMERIC' as const, reading: null, unit: '°C', minValue: '-25', maxValue: '-18',
+  }
+  primary.items = [
+    { ...item, id: 'freezer', title: '冷冻柜温度' },
+    { ...item, id: 'fridge', title: '备用冷柜温度', allowNotApplicable: true },
+    { ...item, id: 'cooler', title: '冷藏柜温度', minValue: null, maxValue: '8' },
+  ]
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/inspections/check-1')
+  const freezer = page.getByRole('article').filter({ hasText: '冷冻柜温度' })
+  const fridge = page.getByRole('article').filter({ hasText: '备用冷柜温度' })
+  const cooler = page.getByRole('article').filter({ hasText: '冷藏柜温度' })
+  const reading = freezer.getByLabel('读数（°C）')
+  const notApplicable = fridge.getByRole('checkbox', { name: '不适用', exact: true })
+  const reason = fridge.getByLabel('不适用原因')
+  const submit = page.getByRole('button', { name: '提交闭店检查' })
+  await expect(freezer.getByText('合格范围 -25 至 -18 °C')).toBeVisible()
+  await expect(freezer.getByRole('checkbox')).toHaveCount(0)
+  await reading.fill('-18')
+  await expect(freezer.getByText('在合格范围内')).toBeVisible()
+  await expect(freezer.getByLabel('异常情况说明')).toHaveCount(0)
+  await reading.fill('-17.9999')
+  await submit.click()
+  await expect(freezer.getByText(/读数最多 9 位整数和 3 位小数/)).toBeVisible()
+  await reading.fill('-17.999')
+  await expect(freezer.getByText('超出合格范围')).toBeVisible()
+  await freezer.getByLabel('异常情况说明').fill('复测仍高于上限')
+
+  await fridge.getByLabel('读数（°C）').fill('-17')
+  await fridge.getByLabel('异常情况说明').fill('异常备注与不适用原因独立')
+  await notApplicable.check()
+  await expect(reason).toHaveValue('')
+  await reason.fill('本班停用此冷柜')
+  await cooler.getByLabel('读数（°C）').fill('8')
+  await expect(cooler.getByText('合格范围 ≤ 8 °C')).toBeVisible()
+  await expect(page.getByText(saved, { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(reading).toHaveValue('-17.999')
+  await expect(notApplicable).toBeChecked()
+  await expect(reason).toHaveValue('本班停用此冷柜')
+  await expect(fridge.getByLabel('读数（°C）')).toHaveCount(0)
+  await expect(fridge.getByLabel('异常情况说明')).toHaveCount(0)
+
+  await submit.click()
+  await expect(freezer.getByText('冷冻柜温度 · 请上传现场照片。')).toBeVisible()
+  expect(state.submitCalls).toBe(0)
+  await freezer.locator('input[type=file]').setInputFiles(await photo(page))
+  await expect(freezer.getByRole('button', { name: '重新上传照片', exact: true })).toBeVisible()
+  await submit.click()
+  await expect(page.getByText('已提交', { exact: true })).toBeVisible()
+  await expect(freezer.getByText('原读数 -17.999 °C')).toBeVisible()
+  await expect(fridge.getByText('不适用原因 本班停用此冷柜')).toBeVisible()
 })
 
 test('草稿按账号、门店和检查单隔离，失去填报权限时不显示草稿', async ({ page }) => {

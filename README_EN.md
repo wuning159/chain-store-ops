@@ -80,6 +80,8 @@ Select **In-service inspection (营业中巡检)** to schedule multiple rounds i
 
 Headquarters can switch template versions or stop issuing checks. Changes to active plans take effect on the next business date. Future plans use their scheduled start date. Checks already issued retain their original items and version.
 
+Checklist items can require a numeric reading, such as a freezer temperature. An out-of-range reading opens an issue. Headquarters can allow a reasoned N/A response, set an issue severity, and override the time allowed to resolve an issue on each item. Managers can see the original reading and deadline on the issue.
+
 In **Check plans (检查计划)**, headquarters can record a store closure or a check exemption for a business date. The system skips checks awaiting dispatch and keeps the checks it already issued. A monthly plan skips months without the selected date.
 
 To start with your own database, follow the instructions for creating your first headquarters administrator. [Initial administrator setup (中文)](./backend/README.md#初始化管理员)

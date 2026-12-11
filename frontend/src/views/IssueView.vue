@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type IssueDetail, type ReassignmentTarget } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
-import { formatDateTime, issueStatus, overdueDuration } from '../presentation'
+import { formatDateTime, inspectionRange, ISSUE_SEVERITY_NAMES, issueStatus, overdueDuration } from '../presentation'
 
 const emit = defineEmits<{ changed: [] }>()
 const route = useRoute()
@@ -251,6 +251,10 @@ onMounted(load)
             <dt>当前负责人</dt>
             <dd>{{ issue.assignee?.displayName ?? '—' }}</dd>
           </div>
+          <div>
+            <dt>异常等级</dt>
+            <dd>{{ ISSUE_SEVERITY_NAMES[issue.severity ?? 'NORMAL'] }}</dd>
+          </div>
           <div v-if="issue.inspection">
             <dt>来源检查项</dt>
             <dd>
@@ -262,6 +266,10 @@ onMounted(load)
           <template v-else-if="issue.source === 'AD_HOC'">
             <div><dt>来源</dt><dd>随手报</dd></div>
             <div><dt>发现区域</dt><dd>{{ issue.area }}</dd></div>
+          </template>
+          <template v-if="issue.inspection?.reading != null">
+            <div><dt>原读数</dt><dd>{{ issue.inspection.reading }} {{ issue.inspection.unit }}</dd></div>
+            <div><dt>合格范围</dt><dd>{{ inspectionRange(issue.inspection) }}</dd></div>
           </template>
           <div v-if="issue.dueAt">
             <dt>处理截止</dt>
