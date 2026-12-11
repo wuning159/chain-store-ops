@@ -45,6 +45,8 @@ async function mockReport(page: Page, role: Account['role'], response?: (url: UR
       case '/api/reports/weekly':
         if (response) return route.fulfill({ json: response(url) })
         break
+      case '/api/reports/weekly/export':
+        return route.fulfill({ body: '周报下载测试', contentType: route.request().headers().accept?.split(',')[0] })
       case '/api/issues/north-issue': return route.fulfill({ json: issue })
     }
     throw new Error('Unexpected API request ' + url.pathname)
@@ -99,6 +101,34 @@ test('总部按周和门店查看统计，打开重复异常并返回原筛选',
   await expect(page.getByText('67%', { exact: true })).toBeVisible()
 })
 
+test('总部导出当前周与选中门店，切换筛选后二次导出使用新值', async ({ page }) => {
+  await mockReport(page, 'HQ', url => {
+    if (url.searchParams.get('weekStart') === '2026-12-03') {
+      return { ...currentReport, weekStart: '2026-11-30', weekEnd: '2026-12-06' }
+    }
+    return currentReport
+  })
+  await page.goto('/reports/weekly?storeId=north')
+  await expect(page.getByText('2026-12-07 至 2026-12-13')).toBeVisible()
+  const firstRequest = page.waitForRequest('**/api/reports/weekly/export?*')
+  const csv = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 CSV' }).click()
+  expect((await csv).suggestedFilename()).toBe('weekly-report-2026-12-07.csv')
+  expect(Object.fromEntries(new URL((await firstRequest).url()).searchParams)).toEqual({
+    format: 'csv', weekStart: '2026-12-07', storeId: north.id,
+  })
+  await page.getByLabel('门店', { exact: true }).selectOption(south.id)
+  await page.getByLabel('周内日期').fill('2026-12-03')
+  await expect(page.getByText('2026-11-30 至 2026-12-06')).toBeVisible()
+  const secondRequest = page.waitForRequest('**/api/reports/weekly/export?*')
+  const excel = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 Excel' }).click()
+  expect((await excel).suggestedFilename()).toBe('weekly-report-2026-11-30.xlsx')
+  expect(Object.fromEntries(new URL((await secondRequest).url()).searchParams)).toEqual({
+    format: 'xlsx', weekStart: '2026-11-30', storeId: south.id,
+  })
+})
+
 test('店长查看本店周报，无计入任务时完成率留空', async ({ page }) => {
   const stats: WeeklyStats = { ...empty, pendingCount: 3 }
   await mockReport(page, 'MANAGER', url => {
@@ -113,6 +143,11 @@ test('店长查看本店周报，无计入任务时完成率留空', async ({ pa
   await expect(page.getByRole('heading', { name: '门店对比' })).toHaveCount(0)
   await expect(page.getByLabel('门店', { exact: true })).toHaveCount(0)
   await expect(page.getByText('所选周暂无重复异常。')).toBeVisible()
+  const exportRequest = page.waitForRequest('**/api/reports/weekly/export?*')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 CSV' }).click()
+  expect((await download).suggestedFilename()).toBe('weekly-report-2026-12-07.csv')
+  expect(Object.fromEntries(new URL((await exportRequest).url()).searchParams)).toEqual({ format: 'csv', weekStart })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 

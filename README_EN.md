@@ -113,6 +113,8 @@ Staff and managers can report a leaking fridge or other unplanned issue directly
 
 **Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring inspection findings. Checks skipped because of the schedule or an exemption are excluded from the completion-rate denominator. The report counts ad hoc reports and their open issues separately. Headquarters can filter by store, and managers can review daily results.
 
+Headquarters and store managers can download the selected weekly report as CSV or Excel and search historical issues in the **Issue archive (异常档案)**. Corrective-action reports for one issue or a batch include the original evidence photo, photos from each corrective round, and the review timeline. Print the report or save it as a PDF from the browser. [Archive and export design](./docs/plans/08-issue-archive-and-exports.md)
+
 ## Developer docs
 
 The frontend uses Vue 3, TypeScript, and Vite. The Java 21 backend uses Spring Boot and MyBatis-Plus. PostgreSQL stores operational records, and MinIO stores photos.

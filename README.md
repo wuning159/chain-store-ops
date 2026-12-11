@@ -112,6 +112,8 @@ cd chain-store-ops
 
 「门店周报」按原营业日统计各店的按时提交、迟交和漏检，并列出重复出现的检查问题。周期或免检跳过的检查不计入完成率分母。随手报单列上报数和当前未结数。总部可切换到单店，店长可查看本店每日明细。
 
+总部和店长可以按当前周次及门店下载周报 CSV 或 Excel，也可在「异常档案」检索历史异常。单条或批量整改报告附现场照、各轮整改照和复核时间线，可打印或另存 PDF。 [档案与导出说明](./docs/plans/08-issue-archive-and-exports.md)
+
 ## 开发者文档
 
 [架构与业务规则](./docs/DEVELOPMENT.md) · [API 契约](./docs/API.md) · [后端配置与测试](./backend/README.md) · [前端构建与测试](./frontend/README.md)

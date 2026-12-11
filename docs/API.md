@@ -98,6 +98,19 @@
 
 `recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。按周期或免检日期跳过的检查不产生任务，也不进入完成率分母。完成率分母为 `onTimeCount + lateCount + missedCount`。
 
+`GET /api/reports/weekly/export` 接受相同的 `weekStart`、`storeId`，并要求 `format=csv` 或 `format=xlsx`。成功以附件返回文件，沿用周报权限。以下载时的 `asOf` 生成总计、按店、逐日和重复问题。完成率分子为按时与迟交之和，无分母时留空。随手报单列总数与未结数。CSV 使用带 BOM 的 UTF-8，按「记录类型」区分四组。Excel 将四组放入独立工作表，计数与完成率为数字单元格。外部文本按字面导出。 [周报导出口径](./plans/08-issue-archive-and-exports.md#周报-csv-与-excel)
+
+## 异常档案与整改报告
+
+总部访问本组织，店长访问本店，店员访问档案或报告返回 `403`。门店或异常单不存在或超出可见范围时返回 `404`。
+
+| 接口 | 请求和响应 |
+| --- | --- |
+| `GET /api/issue-archive` | 可选 `storeId`、`from`、`through`、`status`、`source`、`severity`、`q`、`page`。开始和结束均是原营业日，包含边界。`q` 对编号、标题、区域做字面包含检索，最多 80 字符。`page` 默认 1，每页 30 条。 |
+| `POST /api/issue-archive/report` | `{issueIds:[...]}`，数组须含 1 至 10 个不同的 ID，沿用同源 CSRF。返回 `{asOf,issues}`，`issues` 是按提交顺序排列的 `IssueDetail`。批次内全部单据需可见。 |
+
+档案响应为 `{stores,issues,total,page,pageSize}`。`stores` 提供可见门店的 `{id,name}`。`issues` 每项为 `{id,code,title,area,storeId,storeName,storeZoneId,businessDate,foundAt,status,source,severity}`，按原营业日、发现时刻、单据 ID 倒序。状态、来源和等级沿用异常详情的枚举。报告中的现场照及整改照仍通过附件鉴权接口读取。
+
 ## 公共约定
 
 - 同源使用 `/api`，本地默认前端端口 5173 和后端端口 8080。列表用 JSON 对象返回，文件上传用 multipart。ID 都是字符串。日期为 `YYYY-MM-DD`，操作时间和截止时间为带偏移的 ISO 8601 时间。

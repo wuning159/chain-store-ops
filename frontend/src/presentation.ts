@@ -1,4 +1,4 @@
-import type { ChecklistItem, InspectionResult, InspectionStatus, InspectionSummary, InspectionType, IssueSeverity, IssueSummary } from './api'
+import type { ChecklistItem, EventType, InspectionResult, InspectionStatus, InspectionSummary, InspectionType, IssueSeverity, IssueSummary } from './api'
 
 const DEFAULT_ZONE = 'Asia/Shanghai'
 const dateTimeOptions = {
@@ -11,6 +11,18 @@ export const INSPECTION_REFRESH_MS = 30_000
 export const INSPECTION_DECIMAL_PATTERN = '-?[0-9]{1,9}(?:\\.[0-9]{1,3})?'
 const inspectionDecimal = new RegExp(`^${INSPECTION_DECIMAL_PATTERN}$`)
 export const ISSUE_SEVERITY_NAMES: Record<IssueSeverity, string> = { NORMAL: '一般', HIGH: '较高', CRITICAL: '严重' }
+export const ISSUE_SOURCE_NAMES: Record<IssueSummary['source'], string> = { INSPECTION: '计划检查', AD_HOC: '随手报' }
+export const ISSUE_EVENT_NAMES: Record<EventType, string> = {
+  CREATED: '发现异常',
+  HANDOVER_REQUESTED: '发起交接',
+  HANDOVER_ACCEPTED: '确认接手',
+  FIX_SUBMITTED: '提交整改',
+  FIX_RESUBMITTED: '补改重提',
+  RETURNED: '退回补改',
+  CLOSED: '通过并关单',
+  REASSIGNED: '店长转派',
+  FOLLOW_UP_NOTED: '店长跟进',
+}
 
 export function formatDateTime(value: string | null | undefined, timeZone = DEFAULT_ZONE) {
   if (!value) return '—'

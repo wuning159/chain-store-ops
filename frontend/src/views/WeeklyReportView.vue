@@ -9,7 +9,10 @@ const router = useRouter()
 const report = ref<WeeklyReport>()
 const loading = ref(false)
 const error = ref('')
+const exporting = ref(false)
+const exportError = ref('')
 let activeRequest: AbortController | undefined
+let activeExport: AbortController | undefined
 
 const columns = [
   { key: 'missedCount', label: '漏检' },
@@ -68,6 +71,7 @@ async function load() {
   activeRequest = request
   loading.value = true
   error.value = ''
+  exportError.value = ''
   try {
     const result = await api.weeklyReport(filters.value, request.signal)
     if (!request.signal.aborted) report.value = result
@@ -81,8 +85,36 @@ async function load() {
   }
 }
 
+async function exportReport(format: 'csv' | 'xlsx') {
+  if (!report.value || loading.value || error.value || activeExport) return
+  const request = new AbortController()
+  activeExport = request
+  exporting.value = true
+  exportError.value = ''
+  // 固定已显示的周一，避免默认周在切换营业日时与屏幕上的周报不同。
+  const weekStart = report.value.weekStart
+  try {
+    const file = await api.downloadWeeklyReport({ ...filters.value, weekStart }, format, request.signal)
+    if (request.signal.aborted) return
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `weekly-report-${weekStart}.${format}`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  } catch (cause) {
+    if (!request.signal.aborted) exportError.value = messageFor(cause)
+  } finally {
+    activeExport = undefined
+    exporting.value = false
+  }
+}
+
 watch(filters, () => { if (route.name === 'weekly-report') void load() }, { immediate: true })
-onUnmounted(() => activeRequest?.abort())
+onUnmounted(() => {
+  activeRequest?.abort()
+  activeExport?.abort()
+})
 </script>
 
 <template>
@@ -110,9 +142,14 @@ onUnmounted(() => activeRequest?.abort())
           <button class="btn" type="button" :disabled="!filters.weekStart" @click="updateFilters({ weekStart: '' })">本周</button>
           <button class="btn" type="button" :disabled="loading || !!error || !report" @click="moveWeek(7)">下一周</button>
         </nav>
+        <div class="report-exports" role="group" aria-label="下载周报">
+          <button class="btn" type="button" :disabled="loading || !!error || !report || exporting" @click="exportReport('csv')">导出 CSV</button>
+          <button class="btn" type="button" :disabled="loading || !!error || !report || exporting" @click="exportReport('xlsx')">导出 Excel</button>
+        </div>
       </div>
     </header>
 
+    <p v-if="exportError" class="notice error" role="alert">{{ exportError }}</p>
     <div v-if="error" class="surface empty">
       <p class="notice error" role="alert">{{ error }}</p>
       <button class="btn" type="button" @click="load">重试</button>
@@ -215,7 +252,7 @@ onUnmounted(() => activeRequest?.abort())
 
 <style scoped>
 .weekly-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-.report-heading, .report-controls, .week-navigation, .recurring-list li {
+.report-heading, .report-controls, .week-navigation, .report-exports, .recurring-list li {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
 }
 .report-heading, .recurring-list li { justify-content: space-between; }

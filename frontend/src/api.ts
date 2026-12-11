@@ -247,6 +247,24 @@ export interface IssueDetail extends IssueSummary {
   timeline: { type: EventType; by: Actor; at: string; note: string | null }[]
 }
 
+export interface IssueArchiveEntry extends Pick<IssueSummary, 'id' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'status' | 'source'> {
+  storeZoneId: string
+  area: string
+  foundAt: string
+  severity: IssueSeverity
+}
+
+export interface IssueArchive {
+  stores: Store[]
+  issues: IssueArchiveEntry[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface IssuePrintReport { asOf: string; issues: IssueDetail[] }
+export const ISSUE_PRINT_REPORT_LIMIT = 10
+
 export interface Workspace {
   businessDate: string
   stores: Store[]
@@ -280,9 +298,9 @@ export function messageFor(error: unknown) {
   return error instanceof ApiError ? error.message : '连接服务失败，请稍后重试。'
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, decode: (response: Response) => Promise<T> = response => response.json()): Promise<T> {
   const headers = new Headers(options.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   const response = await fetch(`/api${path}`, { ...options, headers, credentials: 'same-origin' })
   if (!response.ok) {
     if (response.status === 401 && !options.signal?.aborted) window.dispatchEvent(new Event('session-expired'))
@@ -291,7 +309,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, message || responses[response.status] || '服务暂时不可用，请稍后重试。', !!message)
   }
   if (response.status === 204) return undefined as T
-  return response.json()
+  return decode(response)
 }
 
 function renewCsrf() {
@@ -313,7 +331,7 @@ async function confirmAccount(expectedAccountId: string) {
 }
 
 async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: BodyInit | object,
-  expectedAccountId?: string, onSend?: () => void): Promise<T> {
+  expectedAccountId?: string, onSend?: () => void, signal?: AbortSignal): Promise<T> {
   const token = csrf ?? await renewCsrf()
   // 先取得当前会话的令牌，再确认填写表单的账号，避免换号后的旧页面用新令牌提交。
   if (expectedAccountId !== undefined) await confirmAccount(expectedAccountId)
@@ -327,7 +345,7 @@ async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: 
   }
   try {
     onSend?.()
-    return await request<T>(path, { method, headers, body: payload })
+    return await request<T>(path, { method, headers, body: payload, signal })
   } catch (error) {
     if (error instanceof ApiError && error.status === 403 && csrf === token) csrf = undefined
     throw error
@@ -390,6 +408,13 @@ export const api = {
     if (filters.storeId) params.set('storeId', filters.storeId)
     return request<WeeklyReport>(params.size ? `/reports/weekly?${params}` : '/reports/weekly', { signal })
   },
+  downloadWeeklyReport: (filters: { weekStart: string; storeId: string }, format: 'csv' | 'xlsx', signal?: AbortSignal) => {
+    const params = new URLSearchParams({ format })
+    if (filters.weekStart) params.set('weekStart', filters.weekStart)
+    if (filters.storeId) params.set('storeId', filters.storeId)
+    const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return request<Blob>(`/reports/weekly/export?${params}`, { signal, headers: { Accept: `${mime}, application/json` } }, response => response.blob())
+  },
   notifications: (unreadOnly: boolean, page: number, signal: AbortSignal) =>
     request<NotificationPage>(
       `/notifications?${new URLSearchParams({ unreadOnly: String(unreadOnly), page: String(page) })}`, { signal },
@@ -408,6 +433,10 @@ export const api = {
     return write<Attachment>('/attachments', 'POST', body, accountId)
   },
   issue: (id: string) => request<IssueDetail>(issuePath(id)),
+  issueArchive: (filters: Record<string, string>, signal: AbortSignal) =>
+    request<IssueArchive>(`/issue-archive?${new URLSearchParams(filters)}`, { signal }),
+  issuePrintReport: (issueIds: string[], signal: AbortSignal) =>
+    write<IssuePrintReport>('/issue-archive/report', 'POST', { issueIds }, undefined, undefined, signal),
   reportTargets: (signal: AbortSignal) => request<ReportTargets>('/issues/report-targets', { signal }),
   reportIssue: (body: IssueReport, accountId: string, onSend: () => void) =>
     write<IssueDetail>('/issues/reports', 'POST', body, accountId, onSend),

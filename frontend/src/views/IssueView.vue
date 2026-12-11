@@ -4,13 +4,15 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type IssueDetail, type ReassignmentTarget } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
-import { formatDateTime, inspectionRange, ISSUE_SEVERITY_NAMES, issueStatus, overdueDuration } from '../presentation'
+import { formatDateTime, inspectionRange, ISSUE_EVENT_NAMES, ISSUE_SEVERITY_NAMES, issueStatus, overdueDuration } from '../presentation'
 
+defineProps<{ canPrintReport: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const route = useRoute()
 const issueId = String(route.params.id)
 const issueBack = computed(() => {
-  const { from, ...query } = route.query
+  const { archive, from, ...query } = route.query
+  if (archive === 'true') return { to: { name: 'issue-archive', query: { ...query, from } }, label: '返回异常档案' }
   if (from === 'follow-up') return { to: { name: 'follow-up', query }, label: '返回异常跟进' }
   if (from === 'weekly-report') return { to: { name: 'weekly-report', query }, label: '返回门店周报' }
   if (from === 'notifications') return { to: { name: 'notifications', query }, label: '返回消息' }
@@ -50,18 +52,6 @@ const canFix = computed(() => issue.value?.allowedActions.includes('SUBMIT_FIX')
 const canReview = computed(() => issue.value?.allowedActions.includes('REVIEW') && !!latest.value && !latest.value.review)
 const canReassign = computed(() => issue.value?.allowedActions.includes('REASSIGN') && !!issue.value.reassignmentTargets?.length)
 const canFollowUp = computed(() => issue.value?.allowedActions.includes('FOLLOW_UP'))
-
-const eventNames = {
-  CREATED: '发现异常',
-  HANDOVER_REQUESTED: '发起交接',
-  HANDOVER_ACCEPTED: '确认接手',
-  FIX_SUBMITTED: '提交整改',
-  FIX_RESUBMITTED: '补改重提',
-  RETURNED: '退回补改',
-  CLOSED: '通过并关单',
-  REASSIGNED: '店长转派',
-  FOLLOW_UP_NOTED: '店长跟进',
-}
 
 async function load() {
   loading.value = true
@@ -225,8 +215,10 @@ onMounted(load)
 
 <template>
   <div class="issue-view">
-    <nav aria-label="异常详情导航">
+    <nav class="issue-heading" aria-label="异常详情导航">
       <RouterLink class="btn" :to="issueBack.to">← {{ issueBack.label }}</RouterLink>
+      <RouterLink v-if="canPrintReport && issue && !loading" class="btn"
+        :to="{ name: 'issue-print-report', query: { ...route.query, ids: [issue.id], returnIssue: issue.id } }">查看整改报告</RouterLink>
     </nav>
 
     <p v-if="loading && !issue" class="surface empty" role="status">正在读取异常单…</p>
@@ -388,7 +380,7 @@ onMounted(load)
         <ol v-if="issue.timeline.length" class="issue-timeline">
           <li v-for="(entry, index) in issue.timeline" :key="index" :data-event="entry.type">
             <div class="timeline-header">
-              <strong>{{ eventNames[entry.type] }}</strong>
+              <strong>{{ ISSUE_EVENT_NAMES[entry.type] }}</strong>
               <span>{{ entry.by.displayName }}</span>
               <time :datetime="entry.at">{{ formatDateTime(entry.at, issue.storeZoneId) }}</time>
             </div>
