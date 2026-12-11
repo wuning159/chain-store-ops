@@ -35,10 +35,19 @@ export function inspectionWindow(item: InspectionSummary) {
   return `开始 ${formatDateTime(item.availableAt, item.storeZoneId)} · 截止 ${formatDateTime(item.dueAt, item.storeZoneId)}`
 }
 
-export function issueStatus(issue: Pick<IssueSummary, 'status' | 'reworkRequired'>) {
+export function issueStatus(issue: Pick<IssueSummary, 'status'> & Partial<Pick<IssueSummary, 'reworkRequired'>>) {
   if (issue.status === 'IN_PROGRESS' && issue.reworkRequired) return '退回待补改'
   if (issue.status === 'AWAITING_ACCEPTANCE' && issue.reworkRequired) return '待接手 · 待补改'
   return {
     IN_PROGRESS: '处理中', AWAITING_ACCEPTANCE: '待接手', AWAITING_REVIEW: '待复核', CLOSED: '已关闭',
   }[issue.status]
+}
+
+export function overdueDuration(totalMinutes: number) {
+  if (totalMinutes < 1) return '不足 1 分钟'
+  const hours = Math.floor(totalMinutes / 60)
+  const days = Math.floor(hours / 24)
+  if (days) return hours % 24 ? `${days} 天 ${hours % 24} 小时` : `${days} 天`
+  const minutes = totalMinutes % 60
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分钟`].filter(Boolean).join(' ')
 }

@@ -24,6 +24,8 @@ management:
       exposure:
         include: health
 chainstore:
+  issue:
+    sla-hours: ${CHAINSTORE_ISSUE_SLA_HOURS:24}
   storage:
     endpoint: ${CHAINSTORE_STORAGE_ENDPOINT:}
     region: ${CHAINSTORE_STORAGE_REGION:us-east-1}

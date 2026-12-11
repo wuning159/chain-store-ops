@@ -14,11 +14,11 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,16 +27,24 @@ import org.springframework.util.StringUtils;
 @Service
 class ClosingService {
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final int MIN_ISSUE_SLA_HOURS = 1;
+    private static final int MAX_ISSUE_SLA_HOURS = 720;
     private final ClosingMapper mapper;
     private final IdentityService identity;
     private final AttachmentService attachments;
     private final Clock clock;
+    private final int issueSlaHours;
 
-    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, Clock clock) {
+    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, Clock clock,
+                   @Value("${chainstore.issue.sla-hours}") int issueSlaHours) {
+        if (issueSlaHours < MIN_ISSUE_SLA_HOURS || issueSlaHours > MAX_ISSUE_SLA_HOURS) {
+            throw new IllegalArgumentException("异常处理时限须为 1 至 720 小时");
+        }
         this.mapper = mapper;
         this.identity = identity;
         this.attachments = attachments;
         this.clock = clock;
+        this.issueSlaHours = issueSlaHours;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -62,7 +70,7 @@ class ClosingService {
             for (Issue issue : storeIssues) {
                 boolean hasReplacement = canReassign(issue) &&
                     assignees.stream().anyMatch(target -> !target.accountId().equals(issue.assigneeId()));
-                issues.add(issueSummary(actor, issue, handoverTargets(actor, issue), hasReplacement));
+                issues.add(issueSummary(actor, issue, handoverTargets(actor, issue), hasReplacement, now));
             }
         }
         return new Workspace(selected, stores.stream().map(store -> new StoreChoice(store.id(), store.name())).toList(),
@@ -127,7 +135,8 @@ class ClosingService {
             requireUpdated(mapper.saveItem(submitted));
             if (submitted.result() == Result.FAIL && item.createsIssue()) {
                 String issueId = UUID.randomUUID().toString();
-                mapper.createIssue(issueId, item.id(), storeId, actor.id(), check.shiftId());
+                // 创建时固化截止时间，后续人员和状态变化沿用同一时限。
+                mapper.createIssue(issueId, item.id(), storeId, actor.id(), check.shiftId(), at.plusHours(issueSlaHours));
                 mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, submitted.note());
             }
         }
@@ -198,6 +207,19 @@ class ClosingService {
             .formatted(issue.assigneeName(), target.displayName(), target.shiftName(), request.note());
         mapper.addEvent(id, EventType.REASSIGNED, actor.id(), at, note);
         return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional
+    public IssueDetail followUp(Account actor, String id, FollowUpRequest request) {
+        Issue issue = lockIssue(actor, id);
+        if (actor.role() != Role.MANAGER) {
+            throw forbidden("只有本店店长可以记录跟进备注");
+        }
+        if (issue.status() == IssueStatus.CLOSED) {
+            throw conflict("已关闭的异常单不能添加跟进备注");
+        }
+        requireUpdated(mapper.addEvent(id, EventType.FOLLOW_UP_NOTED, actor.id(), now(), request.note().strip()));
+        return issueDetail(actor, issue);
     }
 
     @Transactional
@@ -329,7 +351,8 @@ class ClosingService {
         }
     }
 
-    private IssueSummary issueSummary(Account actor, Issue issue, List<Shift> targets, boolean hasReplacement) {
+    private IssueSummary issueSummary(Account actor, Issue issue, List<Shift> targets, boolean hasReplacement,
+                                      OffsetDateTime at) {
         var actions = new ArrayList<Action>();
         switch (issue.status()) {
             case IN_PROGRESS -> {
@@ -355,9 +378,15 @@ class ClosingService {
         if (hasReplacement) {
             actions.add(Action.REASSIGN);
         }
+        boolean open = issue.status() != IssueStatus.CLOSED;
+        if (open && actor.role() == Role.MANAGER) {
+            actions.add(Action.FOLLOW_UP);
+        }
+        boolean overdue = open && IssueDeadline.isOverdue(issue.dueAt(), at);
+        long overdueMinutes = overdue ? IssueDeadline.overdueMinutes(issue.dueAt(), at) : 0;
         return new IssueSummary(issue.id(), issue.code(), issue.title(), issue.storeId(), issue.storeName(),
-            issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
-            issue.latestDecision() == Decision.RETURN, actions);
+            issue.storeZoneId(), issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
+            issue.dueAt(), overdue, overdueMinutes, issue.latestDecision() == Decision.RETURN, actions);
     }
 
     private IssueDetail issueDetail(Account actor, Issue issue) {
@@ -366,7 +395,7 @@ class ClosingService {
             ? mapper.reassignmentTargets(issue.storeId()).stream()
                 .filter(target -> !target.accountId().equals(issue.assigneeId())).toList()
             : List.<ReassignmentTarget>of();
-        var summary = issueSummary(actor, issue, shifts, !assignees.isEmpty());
+        var summary = issueSummary(actor, issue, shifts, !assignees.isEmpty(), now());
         var link = new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title());
         var found = new Found(issue.foundNote(), issue.foundAttachmentId(),
             new Actor(issue.foundById(), issue.foundByName()), issue.foundAt());
@@ -388,6 +417,6 @@ class ClosingService {
     }
 
     private OffsetDateTime now() {
-        return clock.instant().atOffset(ZoneOffset.UTC);
+        return IssueDeadline.timestamp(clock);
     }
 }

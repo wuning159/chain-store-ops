@@ -3,9 +3,9 @@ export type InspectionType = 'OPENING' | 'CLOSING' | 'ROUTINE'
 export type InspectionStatus = 'UPCOMING' | 'PENDING' | 'OVERDUE' | 'SUBMITTED'
 export type InspectionResult = 'PASS' | 'FAIL'
 export type IssueStatus = 'IN_PROGRESS' | 'AWAITING_ACCEPTANCE' | 'AWAITING_REVIEW' | 'CLOSED'
-export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW' | 'REASSIGN'
+export type IssueAction = 'HANDOVER' | 'ACCEPT' | 'SUBMIT_FIX' | 'REVIEW' | 'REASSIGN' | 'FOLLOW_UP'
 export type Decision = 'APPROVE' | 'RETURN'
-export type EventType = 'CREATED' | 'HANDOVER_REQUESTED' | 'HANDOVER_ACCEPTED' | 'FIX_SUBMITTED' | 'FIX_RESUBMITTED' | 'RETURNED' | 'CLOSED' | 'REASSIGNED'
+export type EventType = 'CREATED' | 'HANDOVER_REQUESTED' | 'HANDOVER_ACCEPTED' | 'FIX_SUBMITTED' | 'FIX_RESUBMITTED' | 'RETURNED' | 'CLOSED' | 'REASSIGNED' | 'FOLLOW_UP_NOTED'
 
 export interface Actor { id: string; displayName: string }
 export interface Account extends Actor {
@@ -97,11 +97,66 @@ export interface IssueSummary {
   title: string
   storeId: string
   storeName: string
+  storeZoneId?: string
   businessDate: string
   status: IssueStatus
   assignee: Actor
   reworkRequired: boolean
   allowedActions: IssueAction[]
+  dueAt?: string
+  overdue?: boolean
+  overdueMinutes?: number
+}
+
+export type OpenIssueStatus = Exclude<IssueStatus, 'CLOSED'>
+
+export interface FollowUpStore {
+  storeId: string
+  storeName: string
+  storeZoneId: string
+  openCount: number
+  overdueCount: number
+  awaitingAcceptance: number
+  inProgress: number
+  awaitingReview: number
+  maxOverdueMinutes: number
+}
+
+export interface FollowUpIssue extends Pick<IssueSummary, 'id' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'assignee'> {
+  storeZoneId: string
+  status: OpenIssueStatus
+  dueAt: string
+  overdue: boolean
+  overdueMinutes: number
+}
+
+export interface FollowUpQueue {
+  asOf: string
+  stores: FollowUpStore[]
+  issues: FollowUpIssue[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface WeeklyStats {
+  onTimeCount: number
+  lateCount: number
+  missedCount: number
+  pendingCount: number
+  issueCount: number
+  openIssueCount: number
+}
+
+export interface WeeklyReport {
+  weekStart: string
+  weekEnd: string
+  asOf: string
+  stores: Store[]
+  summary: WeeklyStats
+  byStore: { storeId: string; storeName: string; stats: WeeklyStats }[]
+  daily: { date: string; stats: WeeklyStats }[]
+  recurring: { title: string; area: string; occurrences: number; affectedStores: number; openCount: number; latestIssueId: string }[]
 }
 
 export interface Attempt {
@@ -253,6 +308,18 @@ export const api = {
   workspace: (businessDate: string, signal: AbortSignal) => request<Workspace>(
     businessDate ? `/workspace?${new URLSearchParams({ businessDate })}` : '/workspace', { signal },
   ),
+  followUp: (filters: { storeId: string; status: OpenIssueStatus | ''; overdueOnly: boolean; page: number }, signal: AbortSignal) => {
+    const params = new URLSearchParams({ overdueOnly: String(filters.overdueOnly), page: String(filters.page) })
+    if (filters.storeId) params.set('storeId', filters.storeId)
+    if (filters.status) params.set('status', filters.status)
+    return request<FollowUpQueue>(`/follow-up?${params}`, { signal })
+  },
+  weeklyReport: (filters: { weekStart: string; storeId: string }, signal: AbortSignal) => {
+    const params = new URLSearchParams()
+    if (filters.weekStart) params.set('weekStart', filters.weekStart)
+    if (filters.storeId) params.set('storeId', filters.storeId)
+    return request<WeeklyReport>(params.size ? `/reports/weekly?${params}` : '/reports/weekly', { signal })
+  },
   inspection: (id: string) => request<InspectionDetail>(inspectionPath(id)),
   submitInspection: (id: string, body: InspectionSubmission) =>
     write<InspectionDetail>(`${inspectionPath(id)}/submit`, 'POST', body),
@@ -273,4 +340,5 @@ export const api = {
     write<IssueDetail>(`${issuePath(id)}/attempts/${encodeURIComponent(attemptId)}/review`, 'POST', body),
   reassign: (id: string, body: { accountId: string; shiftId: string; note: string }) =>
     write<IssueDetail>(`${issuePath(id)}/reassignments`, 'POST', body),
+  noteFollowUp: (id: string, note: string) => write<IssueDetail>(`${issuePath(id)}/follow-ups`, 'POST', { note }),
 }

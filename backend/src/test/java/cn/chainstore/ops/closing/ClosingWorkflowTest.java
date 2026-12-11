@@ -1,5 +1,6 @@
 package cn.chainstore.ops.closing;
 
+import static cn.chainstore.ops.identity.DemoIdentity.STORE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -56,6 +58,8 @@ class ClosingWorkflowTest {
     private static final String PASSWORD = UUID.randomUUID().toString();
     private static final Instant NIGHT = Instant.parse("2026-06-10T15:55:00Z");
     private static final Instant MORNING = Instant.parse("2026-06-10T23:30:00Z");
+    private static final String FOLLOW_UP_PATH = "/api/follow-up";
+    private static final String WEEKLY_REPORT_PATH = "/api/reports/weekly";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -125,7 +129,10 @@ class ClosingWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM issues", Integer.class)).isEqualTo(2);
 
         String issue = "/api/issues/" + issueId;
-        assertThat(read(night, issue).path("code").asText()).isEqualTo("YC-0042");
+        var created = read(night, issue);
+        assertThat(created.path("code").asText()).isEqualTo("YC-0042");
+        var deadline = NIGHT.plus(Duration.ofHours(24));
+        assertDeadline(created, deadline, false, 0);
         assertThat(texts(read(morning, issue).path("allowedActions"))).isEmpty();
         mvc.perform(get(issue).session(outsider.session())).andExpect(status().isNotFound());
         mvc.perform(get("/api/attachments/" + foundPhoto + "/content").session(outsider.session()))
@@ -143,11 +150,16 @@ class ClosingWorkflowTest {
         var returned = write(manager, firstReview, Map.of("decision", "RETURN", "reason", "还需要固定门垫"), 200);
         assertThat(returned.path("assignee").path("id").asText()).isEqualTo("night");
         assertThat(returned.path("reworkRequired").asBoolean()).isTrue();
+        assertDeadline(returned, deadline, false, 0);
 
         var pending = write(night, issue + "/handovers",
             Map.of("targetShiftId", "morning-shift", "done", "垫下清洁", "next", "更换防滑垫"), 200);
         assertThat(pending.path("assignee").path("id").asText()).isEqualTo("night");
         assertThat(pending.path("reworkRequired").asBoolean()).isTrue();
+        assertDeadline(pending, deadline, false, 0);
+        var awaitingAcceptance = read(manager, FOLLOW_UP_PATH + "?status=AWAITING_ACCEPTANCE");
+        assertThat(awaitingAcceptance.path("total").asLong()).isEqualTo(1);
+        assertThat(awaitingAcceptance.path("issues").get(0).path("id").asText()).isEqualTo(issueId);
         String accept = issue + "/handovers/" + pending.path("handover").path("id").asText() + "/accept";
         write(night, accept, Map.of(), 403);
 
@@ -176,6 +188,8 @@ class ClosingWorkflowTest {
         assertThat(taken.path("assignee").path("id").asText()).isEqualTo(assignee.username());
         assertThat(taken.path("reworkRequired").asBoolean()).isTrue();
         assertThat(texts(taken.path("allowedActions"))).isEmpty();
+        assertDeadline(taken, deadline, false, 0);
+        verifyFollowUpAtDeadline(hq, manager, night, outsider, issue, deadline);
 
         var secondPhoto = attachment(assignee.username());
         var resent = write(assignee, issue + "/attempts", fix(secondPhoto), 200);
@@ -183,6 +197,13 @@ class ClosingWorkflowTest {
         assertThat(resent.path("attempts").size()).isEqualTo(2);
         assertThat(resent.path("attempts").get(0).path("attachmentId").asText()).isEqualTo(firstPhoto);
         assertThat(resent.path("attempts").get(0).path("review").path("decision").asText()).isEqualTo("RETURN");
+        assertDeadline(resent, deadline, true, 1);
+        var awaitingReview = read(hq, FOLLOW_UP_PATH + "?status=AWAITING_REVIEW&overdueOnly=true");
+        assertThat(awaitingReview.path("total").asLong()).isEqualTo(1);
+        assertThat(awaitingReview.path("issues").get(0).path("id").asText()).isEqualTo(issueId);
+        var northBacklog = storeBacklog(awaitingReview, STORE_ID);
+        assertThat(northBacklog.path("awaitingReview").asLong()).isEqualTo(1);
+        assertThat(northBacklog.path("inProgress").asLong()).isEqualTo(1);
         write(manager, firstReview, Map.of("decision", "APPROVE"), 409);
         var secondId = resent.path("attempts").get(1).path("id").asText();
         var finalReview = issue + "/attempts/" + secondId + "/review";
@@ -191,10 +212,13 @@ class ClosingWorkflowTest {
         var closed = read(hq, issue);
         assertThat(closed.path("businessDate").asText()).isEqualTo("2026-06-10");
         assertThat(closed.path("status").asText()).isEqualTo("CLOSED");
+        assertDeadline(closed, deadline, false, 0);
+        write(manager, issue + "/follow-ups", Map.of("note", "验证已关单"), 409);
+        assertThat(read(hq, FOLLOW_UP_PATH + "?overdueOnly=true").path("total").asLong()).isEqualTo(1);
         assertThat(closed.path("found").path("attachmentId").asText()).isEqualTo(foundPhoto);
         assertThat(closed.path("timeline").valueStream().map(event -> event.path("type").asText()).toList())
             .containsExactly("CREATED", "FIX_SUBMITTED", "RETURNED", "HANDOVER_REQUESTED", "HANDOVER_ACCEPTED",
-                "FIX_RESUBMITTED", "CLOSED");
+                "FOLLOW_UP_NOTED", "FIX_RESUBMITTED", "CLOSED");
         assertThat(read(hq, "/api/workspace?businessDate=2026-06-10").path("issues").size()).isEqualTo(2);
         assertThat(read(hq, "/api/workspace").path("issues").size()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM attachments WHERE claimed_at IS NOT NULL", Integer.class)).isEqualTo(3);
@@ -203,7 +227,7 @@ class ClosingWorkflowTest {
         var oldHandover = write(night, otherIssue + "/handovers",
             Map.of("targetShiftId", "morning-shift", "done", "已清洁", "next", "把工具放回原位"), 200);
         var managerView = read(manager, otherIssue);
-        assertThat(texts(managerView.path("allowedActions"))).containsExactly("REASSIGN");
+        assertThat(texts(managerView.path("allowedActions"))).containsExactlyInAnyOrder("REASSIGN", "FOLLOW_UP");
         assertThat(managerView.path("reassignmentTargets").valueStream()
             .map(target -> target.path("accountId").asText()).toList())
             .containsExactlyInAnyOrder("morning", "another-morning");
@@ -214,6 +238,7 @@ class ClosingWorkflowTest {
         var reassigned = write(manager, otherIssue + "/reassignments", replacement, 200);
         assertThat(reassigned.path("status").asText()).isEqualTo("IN_PROGRESS");
         assertThat(reassigned.path("assignee").path("id").asText()).isEqualTo("morning");
+        assertDeadline(reassigned, deadline, true, 1);
         assertThat(reassigned.path("handover").path("cancelledAt").isTextual()).isTrue();
         assertThat(reassigned.path("handover").path("next").asText()).isEqualTo("把工具放回原位");
         var event = reassigned.path("timeline").get(2);
@@ -227,6 +252,212 @@ class ClosingWorkflowTest {
         write(morning, staleAccept, Map.of(), 409);
         verifyAdministration(hq, manager, night, issue, otherIssue);
         verifyPlanning(hq, manager);
+        verifyWeeklyReport(hq);
+    }
+
+    private void verifyWeeklyReport(Client otherOrganizationHq) throws Exception {
+        seedWeeklyReport();
+        clock.at.set(Instant.parse("2026-06-14T23:00:00Z"));
+        var hq = login("reports-hq");
+        var manager = login("reports-manager");
+        var staff = login("reports-staff-a");
+        String previousWeek = WEEKLY_REPORT_PATH + "?weekStart=2026-06-11";
+
+        var report = read(hq, previousWeek);
+        assertThat(report.path("weekStart").asText()).isEqualTo("2026-06-08");
+        assertThat(report.path("weekEnd").asText()).isEqualTo("2026-06-14");
+        assertThat(storeIds(report.path("stores"), "id")).containsExactlyInAnyOrder("reports-a", "reports-b", "reports-c");
+        assertReportStats(report.path("summary"), 2, 1, 1, 0, 4, 3);
+        assertThat(storeIds(report.path("byStore"), "storeId")).containsExactlyInAnyOrder("reports-a", "reports-b", "reports-c");
+        var emptyStore = report.path("byStore").valueStream()
+            .filter(row -> "reports-c".equals(row.path("storeId").asText())).findFirst().orElseThrow();
+        assertReportStats(emptyStore.path("stats"), 0, 0, 0, 0, 0, 0);
+
+        var daily = report.path("daily");
+        assertThat(daily.size()).isEqualTo(7);
+        assertThat(daily.get(0).path("date").asText()).isEqualTo("2026-06-08");
+        assertThat(daily.get(6).path("date").asText()).isEqualTo("2026-06-14");
+        assertReportStats(daily.get(0).path("stats"), 1, 0, 0, 0, 2, 2);
+        assertReportStats(daily.get(1).path("stats"), 0, 0, 0, 0, 0, 0);
+        assertReportStats(daily.get(6).path("stats"), 1, 1, 1, 0, 2, 1);
+
+        var recurring = report.path("recurring");
+        assertThat(recurring.size()).isEqualTo(1);
+        var recurringIssue = recurring.get(0);
+        assertThat(recurringIssue.path("title").asText()).isEqualTo("地面有积水");
+        assertThat(recurringIssue.path("area").asText()).isEqualTo("前厅");
+        assertThat(recurringIssue.path("occurrences").asLong()).isEqualTo(3);
+        assertThat(recurringIssue.path("affectedStores").asLong()).isEqualTo(2);
+        assertThat(recurringIssue.path("openCount").asLong()).isEqualTo(2);
+        assertThat(recurringIssue.path("latestIssueId").asText()).isEqualTo("weekly-late-issue");
+
+        var current = read(hq, WEEKLY_REPORT_PATH);
+        assertThat(current.path("weekStart").asText()).isEqualTo("2026-06-15");
+        assertThat(current.path("weekEnd").asText()).isEqualTo("2026-06-21");
+        assertReportStats(current.path("summary"), 0, 0, 0, 2, 0, 0);
+        assertThat(read(hq, WEEKLY_REPORT_PATH + "?storeId=reports-c").path("weekStart").asText())
+            .isEqualTo("2026-06-08");
+
+        var filtered = read(hq, previousWeek + "&storeId=reports-b");
+        assertThat(storeIds(filtered.path("stores"), "id")).containsExactlyInAnyOrder("reports-a", "reports-b", "reports-c");
+        assertThat(storeIds(filtered.path("byStore"), "storeId")).containsExactly("reports-b");
+        assertReportStats(filtered.path("summary"), 1, 0, 0, 0, 1, 1);
+        assertThat(filtered.path("recurring").size()).isZero();
+
+        var ownStore = read(manager, previousWeek);
+        assertThat(storeIds(ownStore.path("stores"), "id")).containsExactly("reports-a");
+        assertThat(storeIds(ownStore.path("byStore"), "storeId")).containsExactly("reports-a");
+        assertReportStats(ownStore.path("summary"), 1, 1, 1, 0, 3, 2);
+        assertThat(ownStore.path("recurring").get(0).path("occurrences").asLong()).isEqualTo(2);
+        assertThat(ownStore.path("recurring").get(0).path("affectedStores").asLong()).isEqualTo(1);
+        mvc.perform(get(previousWeek + "&storeId=reports-b").session(manager.session())).andExpect(status().isNotFound());
+        mvc.perform(get(previousWeek + "&storeId=reports-a").session(otherOrganizationHq.session()))
+            .andExpect(status().isNotFound());
+        mvc.perform(get(previousWeek).session(staff.session())).andExpect(status().isForbidden());
+    }
+
+    private static List<String> storeIds(JsonNode stores, String field) {
+        return stores.valueStream().map(store -> store.path(field).asText()).toList();
+    }
+
+    private static void assertReportStats(JsonNode stats, long onTime, long late, long missed, long pending,
+                                          long issues, long open) {
+        assertThat(stats.get("onTimeCount").asLong()).as("onTimeCount").isEqualTo(onTime);
+        assertThat(stats.get("lateCount").asLong()).as("lateCount").isEqualTo(late);
+        assertThat(stats.get("missedCount").asLong()).as("missedCount").isEqualTo(missed);
+        assertThat(stats.get("pendingCount").asLong()).as("pendingCount").isEqualTo(pending);
+        assertThat(stats.get("issueCount").asLong()).as("issueCount").isEqualTo(issues);
+        assertThat(stats.get("openIssueCount").asLong()).as("openIssueCount").isEqualTo(open);
+    }
+
+    private void seedWeeklyReport() {
+        jdbc.execute("""
+            INSERT INTO organizations (id, name) VALUES ('reports-org', '周报独立组织');
+            INSERT INTO stores (id, organization_id, name, zone_id, business_day_start)
+            VALUES ('reports-a', 'reports-org', 'A 周报门店', 'Asia/Shanghai', '06:00'),
+                   ('reports-b', 'reports-org', 'B 周报门店', 'Asia/Shanghai', '06:00'),
+                   ('reports-c', 'reports-org', 'C 周报门店', 'Asia/Shanghai', '09:00');
+            INSERT INTO store_shifts (id, store_id, name, starts_at, ends_at)
+            VALUES ('reports-shift-a', 'reports-a', '营业班', '08:00', '23:59'),
+                   ('reports-shift-b', 'reports-b', '营业班', '08:00', '23:59');
+            """);
+        String hash = passwords.encode(PASSWORD);
+        jdbc.update("""
+            INSERT INTO accounts (id, organization_id, store_id, username, display_name, role, password_hash)
+            VALUES ('reports-hq', 'reports-org', NULL, 'reports-hq', '周报总部', 'HQ', ?),
+                   ('reports-manager', 'reports-org', 'reports-a', 'reports-manager', '周报店长', 'MANAGER', ?),
+                   ('reports-staff-a', 'reports-org', 'reports-a', 'reports-staff-a', '周报店员 A', 'STAFF', ?),
+                   ('reports-staff-b', 'reports-org', 'reports-b', 'reports-staff-b', '周报店员 B', 'STAFF', ?)
+            """, hash, hash, hash, hash);
+        // 直接准备已派发快照，区分营业日、提交时间和同日不同轮次。
+        jdbc.execute("""
+            INSERT INTO closing_plans (id, store_id, shift_id, title, template_version, starts_on, ends_before, inspection_type)
+            VALUES ('reports-plan-a', 'reports-a', 'reports-shift-a', '周报巡检 A', 1, '2026-06-07', '2026-06-16', 'ROUTINE'),
+                   ('reports-plan-b', 'reports-b', 'reports-shift-b', '周报巡检 B', 1, '2026-06-14', '2026-06-16', 'ROUTINE');
+            INSERT INTO inspections
+                (id, plan_id, store_id, shift_id, business_date, title, shift_name, template_version, due_at,
+                 submitted_by, submitted_at, inspection_type, round_number, round_name, available_at)
+            VALUES ('weekly-before', 'reports-plan-a', 'reports-a', 'reports-shift-a', '2026-06-07',
+                    '周报巡检 A', '营业班', 1, '2026-06-07T09:00Z', 'reports-staff-a', '2026-06-07T08:00Z',
+                    'ROUTINE', 1, '第一轮', '2026-06-07T07:00Z'),
+                   ('weekly-monday', 'reports-plan-a', 'reports-a', 'reports-shift-a', '2026-06-08',
+                    '周报巡检 A', '营业班', 1, '2026-06-08T09:00Z', 'reports-staff-a', '2026-06-08T09:00Z',
+                    'ROUTINE', 1, '第一轮', '2026-06-08T07:00Z'),
+                   ('weekly-late', 'reports-plan-a', 'reports-a', 'reports-shift-a', '2026-06-14',
+                    '周报巡检 A', '营业班', 1, '2026-06-14T17:00Z', 'reports-staff-a', '2026-06-14T22:15Z',
+                    'ROUTINE', 1, '第一轮', '2026-06-14T07:00Z'),
+                   ('weekly-missed', 'reports-plan-a', 'reports-a', 'reports-shift-a', '2026-06-14',
+                    '周报巡检 A', '营业班', 1, '2026-06-14T20:00Z', NULL, NULL,
+                    'ROUTINE', 2, '第二轮', '2026-06-14T19:00Z'),
+                   ('weekly-at-due', 'reports-plan-a', 'reports-a', 'reports-shift-a', '2026-06-15',
+                    '周报巡检 A', '营业班', 1, '2026-06-14T23:00Z', NULL, NULL,
+                    'ROUTINE', 1, '第一轮', '2026-06-14T22:00Z'),
+                   ('weekly-b-submitted', 'reports-plan-b', 'reports-b', 'reports-shift-b', '2026-06-14',
+                    '周报巡检 B', '营业班', 1, '2026-06-14T09:00Z', 'reports-staff-b', '2026-06-14T08:45Z',
+                    'ROUTINE', 1, '第一轮', '2026-06-14T07:00Z'),
+                   ('weekly-b-pending', 'reports-plan-b', 'reports-b', 'reports-shift-b', '2026-06-15',
+                    '周报巡检 B', '营业班', 1, '2026-06-15T04:00Z', NULL, NULL,
+                    'ROUTINE', 1, '第一轮', '2026-06-15T03:00Z');
+            INSERT INTO inspection_items
+                (id, inspection_id, store_id, position, title, area, creates_issue, requires_photo_on_failure, result)
+            VALUES ('weekly-before-item', 'weekly-before', 'reports-a', 1, '地面有积水', '前厅', true, false, 'FAIL'),
+                   ('weekly-mon-front', 'weekly-monday', 'reports-a', 1, ' 地面有积水 ', ' 前厅 ', true, false, 'FAIL'),
+                   ('weekly-mon-kitchen', 'weekly-monday', 'reports-a', 2, '地面有积水', '后厨', true, false, 'FAIL'),
+                   ('weekly-late-item', 'weekly-late', 'reports-a', 1, '地面有积水', '前厅', true, false, 'FAIL'),
+                   ('weekly-b-item', 'weekly-b-submitted', 'reports-b', 1, '地面有积水', '前厅', true, false, 'FAIL');
+            INSERT INTO issues (id, code, item_id, store_id, status, assignee_id, assignee_shift_id, due_at)
+            VALUES ('weekly-before-issue', 'WEEK-BEFORE', 'weekly-before-item', 'reports-a', 'IN_PROGRESS',
+                    'reports-staff-a', 'reports-shift-a', '2026-06-08T08:00Z'),
+                   ('weekly-mon-front-issue', 'WEEK-MON-1', 'weekly-mon-front', 'reports-a', 'IN_PROGRESS',
+                    'reports-staff-a', 'reports-shift-a', '2026-06-09T09:00Z'),
+                   ('weekly-mon-kitchen-issue', 'WEEK-MON-2', 'weekly-mon-kitchen', 'reports-a', 'AWAITING_REVIEW',
+                    'reports-staff-a', 'reports-shift-a', '2026-06-09T09:00Z'),
+                   ('weekly-late-issue', 'WEEK-LATE', 'weekly-late-item', 'reports-a', 'CLOSED',
+                    'reports-staff-a', 'reports-shift-a', '2026-06-15T22:15Z'),
+                   ('weekly-z-b-issue', 'WEEK-B', 'weekly-b-item', 'reports-b', 'AWAITING_ACCEPTANCE',
+                    'reports-staff-b', 'reports-shift-b', '2026-06-15T08:45Z');
+            """);
+    }
+
+    private void verifyFollowUpAtDeadline(Client hq, Client manager, Client staff, Client outsider, String issuePath,
+                                          Instant deadline) throws Exception {
+        var note = Map.of("note", "门垫仍需处理，已联系接班员工");
+        String notePath = issuePath + "/follow-ups";
+        write(staff, notePath, note, 403);
+        write(hq, notePath, note, 403);
+        write(outsider, notePath, note, 404);
+        write(manager, notePath, Map.of("note", " "), 400);
+        mvc.perform(get(FOLLOW_UP_PATH).session(staff.session())).andExpect(status().isForbidden());
+        mvc.perform(get(FOLLOW_UP_PATH + "?storeId=" + STORE_ID).session(outsider.session()))
+            .andExpect(status().isNotFound());
+        var outsiderBacklog = read(outsider, FOLLOW_UP_PATH);
+        assertThat(outsiderBacklog.path("stores").valueStream().map(store -> store.path("storeId").asText()).toList())
+            .containsExactly("other");
+        assertThat(outsiderBacklog.path("total").asLong()).isZero();
+
+        clock.at.set(deadline);
+        assertDeadline(read(hq, issuePath), deadline, false, 0);
+        assertThat(read(hq, FOLLOW_UP_PATH + "?overdueOnly=true").path("total").asLong()).isZero();
+        clock.at.set(deadline.plusNanos(200));
+        assertDeadline(read(hq, issuePath), deadline, false, 0);
+        assertThat(read(hq, FOLLOW_UP_PATH + "?overdueOnly=true").path("total").asLong()).isZero();
+
+        clock.at.set(deadline.plusSeconds(90));
+        var queue = read(hq, FOLLOW_UP_PATH + "?overdueOnly=true");
+        assertThat(queue.path("total").asLong()).isEqualTo(2);
+        assertThat(queue.path("pageSize").asInt()).isEqualTo(30);
+        for (var entry : queue.path("issues")) {
+            assertDeadline(entry, deadline, true, 1);
+            assertThat(entry.path("businessDate").asText()).isEqualTo("2026-06-10");
+        }
+        var north = storeBacklog(queue, STORE_ID);
+        assertThat(north.path("openCount").asLong()).isEqualTo(2);
+        assertThat(north.path("overdueCount").asLong()).isEqualTo(2);
+        assertThat(north.path("maxOverdueMinutes").asLong()).isEqualTo(1);
+        assertThat(storeBacklog(queue, "other").path("openCount").asLong()).isZero();
+        var secondPage = read(manager, FOLLOW_UP_PATH + "?page=2");
+        assertThat(secondPage.path("total").asLong()).isEqualTo(2);
+        assertThat(secondPage.path("issues").size()).isZero();
+
+        var followed = write(manager, notePath, note, 200);
+        assertDeadline(followed, deadline, true, 1);
+        assertThat(followed.path("status").asText()).isEqualTo("IN_PROGRESS");
+        var timeline = read(hq, issuePath).path("timeline");
+        var event = timeline.get(timeline.size() - 1);
+        assertThat(event.path("type").asText()).isEqualTo("FOLLOW_UP_NOTED");
+        assertThat(event.path("by").path("id").asText()).isEqualTo("manager");
+        assertThat(event.path("note").asText()).isEqualTo(note.get("note"));
+    }
+
+    private static JsonNode storeBacklog(JsonNode overview, String storeId) {
+        return overview.path("stores").valueStream().filter(row -> storeId.equals(row.path("storeId").asText()))
+            .findFirst().orElseThrow();
+    }
+
+    private static void assertDeadline(JsonNode issue, Instant expected, boolean overdue, long overdueMinutes) {
+        assertThat(OffsetDateTime.parse(issue.path("dueAt").asText()).toInstant()).isEqualTo(expected);
+        assertThat(issue.path("overdue").asBoolean(!overdue)).isEqualTo(overdue);
+        assertThat(issue.path("overdueMinutes").asLong(-1)).isEqualTo(overdueMinutes);
     }
 
     private void verifyAdministration(Client administrator, Client manager, Client night, String closedIssue,
@@ -313,6 +544,11 @@ class ClosingWorkflowTest {
             """, passwords.encode(PASSWORD));
         var otherHq = login("other-hq");
         assertThat(read(otherHq, planningPath).path("templates").size()).isZero();
+        var otherOrganizationBacklog = read(otherHq, FOLLOW_UP_PATH);
+        assertThat(otherOrganizationBacklog.path("stores").size()).isZero();
+        assertThat(otherOrganizationBacklog.path("total").asLong()).isZero();
+        mvc.perform(get(FOLLOW_UP_PATH + "?storeId=" + STORE_ID).session(otherHq.session()))
+            .andExpect(status().isNotFound());
         write(otherHq, templatesPath, original, 204);
         var outsideTemplateId = read(otherHq, planningPath).path("templates").get(0).path("id").asText();
         assertThat(read(hq, planningPath).path("templates").size()).isEqualTo(1);
@@ -507,6 +743,15 @@ class ClosingWorkflowTest {
         var issueId = write(staff, firstPath + "/submit", failure, 200)
             .path("items").get(0).path("issueId").asText();
         assertThat(issueId).isNotBlank();
+        var backlog = read(hq, FOLLOW_UP_PATH);
+        assertThat(backlog.path("issues").valueStream().map(row -> row.path("storeId").asText()).toList())
+            .containsExactly(STORE_ID, storeId);
+        assertThat(storeBacklog(backlog, storeId).path("openCount").asLong()).isEqualTo(1);
+        assertThat(storeBacklog(backlog, storeId).path("overdueCount").asLong()).isZero();
+        var storeQueue = read(hq, FOLLOW_UP_PATH + "?storeId=" + storeId);
+        assertThat(storeQueue.path("total").asLong()).isEqualTo(1);
+        assertThat(storeQueue.path("issues").get(0).path("id").asText()).isEqualTo(issueId);
+        assertThat(storeBacklog(storeQueue, STORE_ID).path("overdueCount").asLong()).isEqualTo(1);
         String issuePath = "/api/issues/" + issueId;
         var attempt = write(staff, issuePath + "/attempts", fix(attachment(staff.username(), storeId)), 200);
         var reviewPath = issuePath + "/attempts/" + attempt.path("attempts").get(0).path("id").asText() + "/review";

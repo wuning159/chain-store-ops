@@ -29,8 +29,8 @@ The current workflow covers restaurant opening checks, in-service inspections, a
 
 | Workspace | What you can do |
 | --- | --- |
-| **Headquarters** | Publish daily check plans by store and shift, then track submissions and open issues by business date. Authorized account administrators can set up stores and shifts, onboard staff with temporary passwords, and disable accounts. |
-| **Store manager** | Compare the original and follow-up photos, then approve the fix or return it with a reason. Reassign an issue that is in progress or awaiting handover to another employee at the same store. |
+| **Headquarters** | Publish check plans, track overdue issues, and compare stores by missed checks, late submissions, and recurring issues. Authorized administrators can set up stores, shifts, and accounts. |
+| **Store manager** | Review fixes, reassign issues, or add follow-up notes. See daily check results for your store in the weekly report. |
 | **Store staff** | Complete opening, in-service, and closing checks. Photograph a finding and fix it during the shift or hand it over with notes for the next shift. |
 
 ## Quick start
@@ -84,6 +84,10 @@ At the North Street restaurant, the closing crew photographs a loose mat and lea
 Headquarters can look up the closing check by its original business date even when a later shift closes the issue the next day.
 
 ![Headquarters dashboard showing the submitted closing check and the closed issue](./docs/images/hq-workspace.png)
+
+**Issue follow-up (异常跟进)** shows each store's open and overdue issues across business dates. The default deadline is 24 hours after an issue is created and carries through handovers and reassignments.
+
+**Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring issues. Headquarters can filter by store, and managers can review their store's daily results.
 
 ## Developer docs
 

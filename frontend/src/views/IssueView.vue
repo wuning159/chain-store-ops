@@ -4,10 +4,17 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type IssueDetail, type ReassignmentTarget } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
-import { formatDateTime, issueStatus } from '../presentation'
+import { formatDateTime, issueStatus, overdueDuration } from '../presentation'
 
 const emit = defineEmits<{ changed: [] }>()
-const issueId = String(useRoute().params.id)
+const route = useRoute()
+const issueId = String(route.params.id)
+const issueBack = computed(() => {
+  const { from, ...query } = route.query
+  if (from === 'follow-up') return { to: { name: 'follow-up', query }, label: '返回异常跟进' }
+  if (from === 'weekly-report') return { to: { name: 'weekly-report', query }, label: '返回门店周报' }
+  return { to: '/', label: '返回工作台' }
+})
 const issue = ref<IssueDetail>()
 const loading = ref(true)
 const loadError = ref('')
@@ -27,6 +34,8 @@ const reviewAttemptId = ref('')
 const handoverDialog = ref<HTMLDialogElement>()
 const returnDialog = ref<HTMLDialogElement>()
 const reassignDialog = ref<HTMLDialogElement>()
+const followUpDialog = ref<HTMLDialogElement>()
+const followUpNote = ref('')
 const reassignTarget = ref<ReassignmentTarget>()
 const reassignNote = ref('')
 const actionErrorPanel = ref<HTMLElement>()
@@ -39,6 +48,7 @@ const canAccept = computed(() => issue.value?.allowedActions.includes('ACCEPT') 
 const canFix = computed(() => issue.value?.allowedActions.includes('SUBMIT_FIX'))
 const canReview = computed(() => issue.value?.allowedActions.includes('REVIEW') && !!latest.value && !latest.value.review)
 const canReassign = computed(() => issue.value?.allowedActions.includes('REASSIGN') && !!issue.value.reassignmentTargets?.length)
+const canFollowUp = computed(() => issue.value?.allowedActions.includes('FOLLOW_UP'))
 
 const eventNames = {
   CREATED: '发现异常',
@@ -49,6 +59,7 @@ const eventNames = {
   RETURNED: '退回补改',
   CLOSED: '通过并关单',
   REASSIGNED: '店长转派',
+  FOLLOW_UP_NOTED: '店长跟进',
 }
 
 async function load() {
@@ -100,7 +111,7 @@ async function save(request: () => Promise<IssueDetail>, dialog?: HTMLDialogElem
   try {
     issue.value = await request()
     dialog?.close()
-    clearDrafts()
+    if (!dialog || dialog !== followUpDialog.value) clearDrafts()
     emit('changed')
     await load()
   } catch (error) {
@@ -188,6 +199,22 @@ function submitReassignment() {
   void save(() => api.reassign(issueId, { accountId: target.accountId, shiftId: target.shiftId, note }), reassignDialog.value)
 }
 
+function openFollowUp() {
+  dialogError.value = ''
+  dialogStale.value = false
+  followUpNote.value = ''
+  followUpDialog.value?.showModal()
+}
+
+function submitFollowUp() {
+  const note = followUpNote.value.trim()
+  if (!note) {
+    dialogError.value = '请填写跟进备注。'
+    return
+  }
+  void save(() => api.noteFollowUp(issueId, note), followUpDialog.value)
+}
+
 function preventCancelWhileSaving(event: Event) {
   if (saving.value) event.preventDefault()
 }
@@ -198,7 +225,7 @@ onMounted(load)
 <template>
   <div class="issue-view">
     <nav aria-label="异常详情导航">
-      <RouterLink class="btn" to="/">← 返回工作台</RouterLink>
+      <RouterLink class="btn" :to="issueBack.to">← {{ issueBack.label }}</RouterLink>
     </nav>
 
     <p v-if="loading && !issue" class="surface empty" role="status">正在读取异常单…</p>
@@ -229,6 +256,13 @@ onMounted(load)
               <RouterLink :to="'/inspections/' + encodeURIComponent(issue.inspection.id)">
                 {{ issue.inspection.itemTitle }} →
               </RouterLink>
+            </dd>
+          </div>
+          <div v-if="issue.dueAt">
+            <dt>处理截止</dt>
+            <dd>
+              <time :datetime="issue.dueAt">{{ formatDateTime(issue.dueAt, issue.storeZoneId) }}</time>
+              <span v-if="issue.overdue" class="badge issue-overdue">逾期 {{ overdueDuration(issue.overdueMinutes ?? 0) }}</span>
             </dd>
           </div>
         </dl>
@@ -343,7 +377,7 @@ onMounted(load)
             <div class="timeline-header">
               <strong>{{ eventNames[entry.type] }}</strong>
               <span>{{ entry.by.displayName }}</span>
-              <time :datetime="entry.at">{{ formatDateTime(entry.at) }}</time>
+              <time :datetime="entry.at">{{ formatDateTime(entry.at, issue.storeZoneId) }}</time>
             </div>
             <p v-if="entry.note">{{ entry.note }}</p>
           </li>
@@ -351,7 +385,7 @@ onMounted(load)
         <p v-else class="empty">暂无流转记录</p>
       </section>
 
-      <footer v-if="canHandover || canAccept || canFix || canReview || canReassign || actionError" class="surface issue-actions">
+      <footer v-if="canHandover || canAccept || canFix || canReview || canReassign || canFollowUp || actionError" class="surface issue-actions">
         <div v-if="actionError" ref="actionErrorPanel" class="notice error action-error" role="alert" tabindex="-1">
           {{ actionError }}
           <button class="btn" type="button" :disabled="busy" @click="load">重新读取状态</button>
@@ -363,6 +397,7 @@ onMounted(load)
         </button>
         <button v-if="canAccept" class="btn primary" type="button" :disabled="busy" @click="acceptHandover">确认接手</button>
         <button v-if="canReassign" class="btn" type="button" :disabled="busy" @click="openReassignment">转派异常</button>
+        <button v-if="canFollowUp" class="btn" type="button" :disabled="busy" @click="openFollowUp">记录跟进</button>
         <button v-if="canReview" class="btn return-button" type="button" :disabled="busy" @click="openReturn">退回补改</button>
         <button v-if="canReview" class="btn primary approve-button" type="button" :disabled="busy" @click="approveFix">通过并关单</button>
       </footer>
@@ -413,6 +448,20 @@ onMounted(load)
         </form>
       </dialog>
 
+      <dialog v-if="canFollowUp" ref="followUpDialog" class="issue-dialog" aria-labelledby="follow-up-dialog-title" @cancel="preventCancelWhileSaving">
+        <form class="issue-form" @submit.prevent="submitFollowUp">
+          <h2 id="follow-up-dialog-title">记录跟进</h2>
+          <label for="follow-up-note">跟进备注</label>
+          <textarea id="follow-up-note" v-model="followUpNote" required maxlength="2000" rows="3" :disabled="saving" />
+          <p v-if="dialogError" class="notice error" role="alert">{{ dialogError }}</p>
+          <div class="dialog-actions">
+            <button class="btn" type="button" :disabled="saving" @click="followUpDialog?.close()">取消</button>
+            <button v-if="dialogStale" class="btn primary" type="button" @click="followUpDialog?.close(); load()">重新读取状态</button>
+            <button v-else class="btn primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存跟进' }}</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog v-if="canReview" ref="returnDialog" class="issue-dialog" aria-labelledby="return-dialog-title" @cancel="preventCancelWhileSaving">
         <form class="issue-form" @submit.prevent="returnFix">
           <h2 id="return-dialog-title">退回第 {{ latest?.sequence }} 轮整改</h2>
@@ -452,6 +501,7 @@ onMounted(load)
 .issue-meta dt { color: #556270; font-size: 12px; }
 .issue-meta dd { margin: 2px 0 0; font-weight: 600; }
 .issue-meta a { color: #1b5e8a; }
+.issue-overdue { margin-inline-start: 6px; color: var(--status-danger-fg); background: var(--status-danger-bg); border-color: var(--status-danger-bd); }
 .issue-callout { margin: 12px 0 0; padding: 12px 14px; border: 1px solid; border-radius: 10px; }
 .issue-callout p, .evidence-caption p, .history-row p, .issue-dialog p { margin: 4px 0 0; }
 .issue-callout .section-title > span { font-size: 12px; }

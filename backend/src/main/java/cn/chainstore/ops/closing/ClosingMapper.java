@@ -18,8 +18,8 @@ interface ClosingMapper {
                  String title, LocalDate businessDate, InspectionType inspectionType, int roundNumber, String roundName,
                  OffsetDateTime availableAt, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
     record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
-                 String storeName, LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
-                 String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,
+                 String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status, OffsetDateTime dueAt,
+                 String assigneeId, String assigneeName, String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,
                  String foundByName, OffsetDateTime foundAt, String pendingShiftId, String latestAttemptId,
                  int latestSequence, Decision latestDecision) {}
     record HandoverRow(String id, String targetShiftId, String targetShiftName, String done, String next,
@@ -54,7 +54,8 @@ interface ClosingMapper {
     Issue issue(@Param("id") String id);
     String lockIssue(@Param("id") String id);
     int createIssue(@Param("id") String id, @Param("itemId") String itemId, @Param("storeId") String storeId,
-                    @Param("accountId") String accountId, @Param("shiftId") String shiftId);
+                    @Param("accountId") String accountId, @Param("shiftId") String shiftId,
+                    @Param("dueAt") OffsetDateTime dueAt);
     int moveIssue(@Param("id") String id, @Param("expected") IssueStatus expected,
                   @Param("status") IssueStatus status, @Param("assigneeId") String assigneeId,
                   @Param("assigneeShiftId") String assigneeShiftId);

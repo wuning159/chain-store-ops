@@ -9,6 +9,8 @@ const router = createRouter({
     { path: '/', name: 'workspace', component: () => import('./views/WorkspaceView.vue') },
     { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue') },
     { path: '/planning', name: 'planning', component: () => import('./views/PlanningView.vue') },
+    { path: '/follow-up', name: 'follow-up', component: () => import('./views/FollowUpView.vue') },
+    { path: '/reports/weekly', name: 'weekly-report', component: () => import('./views/WeeklyReportView.vue') },
     { path: '/inspections/:id', component: () => import('./views/InspectionView.vue') },
     { path: '/issues/:id', component: () => import('./views/IssueView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

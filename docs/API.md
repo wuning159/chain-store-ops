@@ -35,6 +35,24 @@
 
 `inspectionType` 为 `OPENING`（开店）、`ROUTINE`（营业中巡检）或 `CLOSING`（闭店）。创建计划时省略该字段则按闭店计划处理。营业中巡检的 `rounds` 为 1 至 12 个 `{name,startsAt,endsAt}`，名称在计划内唯一，时间使用门店本地 `HH:mm`。时间窗口在一个营业日内且互不重叠。计划列表返回 `rounds`，开店和闭店计划返回空数组。写入成功返回 `204`。同一模板、门店、班次和检查类型的生效日期重叠时返回 `409`。
 
+## 异常跟进
+
+总部和店长通过 `GET /api/follow-up` 查询跨营业日未结异常。支持可选的 `storeId`、`status`（`AWAITING_ACCEPTANCE`、`IN_PROGRESS` 或 `AWAITING_REVIEW`）、`overdueOnly`（默认 `false`）和 `page`（从 1 开始）。总部访问所属组织，店长访问本店。列表按截止时间升序排列，每页 30 项。
+
+返回 `{asOf,stores,issues,total,page,pageSize}`。`stores` 包含可见门店的 `storeId`、`storeName`、`storeZoneId`、`openCount`、`overdueCount`、`awaitingAcceptance`、`inProgress`、`awaitingReview` 和 `maxOverdueMinutes`。汇总覆盖所有可见门店，列表筛选和分页只影响 `issues` 与 `total`。`issues` 每项为 `{id,code,title,storeId,storeName,storeZoneId,businessDate,status,assignee,dueAt,overdue,overdueMinutes}`。
+
+`IssueSummary` 与详情同时返回 `storeZoneId`、`dueAt`、`overdue` 和 `overdueMinutes`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
+
+本店店长通过 `POST /api/issues/{id}/follow-ups` 提交 `{note}`。在开放的异常单中，`allowedActions` 包含 `FOLLOW_UP`。成功返回最新异常详情，时间线新增 `FOLLOW_UP_NOTED`，保留原负责人、状态和截止时间。异常已关闭时返回 `409`。
+
+## 门店周报
+
+总部和店长通过 `GET /api/reports/weekly` 查看周报。可选参数为 `weekStart`（周内任意 `YYYY-MM-DD` 日期）和 `storeId`。后端将日期对齐该周周一。省略日期时使用所选门店的当前营业周，总部未选择门店时使用第一家可见门店的营业周。结果中的 `weekEnd` 为周日。
+
+返回 `{weekStart,weekEnd,asOf,stores,summary,byStore,daily,recurring}`。`stores` 列出可见门店 `{id,name}`，`byStore` 每项为 `{storeId,storeName,stats}`，`daily` 包含七天的 `{date,stats}`。`summary` 和 `stats` 均为 `{onTimeCount,lateCount,missedCount,pendingCount,issueCount,openIssueCount}`，按检查单原营业日归集。
+
+`recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。
+
 ## 公共约定
 
 - 同源使用 `/api`，本地默认前端端口 5173 和后端端口 8080。列表用 JSON 对象返回，文件上传用 multipart。ID 都是字符串。日期为 `YYYY-MM-DD`，操作时间和截止时间为带偏移的 ISO 8601 时间。
@@ -78,8 +96,8 @@
 - `found: {note, attachmentId, by, at}`，其中 `by` 为 `Actor`。
 - `handover: {id, targetShiftId, targetShiftName, done, next, requestedBy, requestedAt, acceptedBy, acceptedAt}` 或空。`handoverTargets` 每项 `{id, name}`。
 - `attempts` 每项 `{id, sequence, note, attachmentId, submittedBy, submittedAt, review}`，`review` 为空或 `{decision, reason, reviewedBy, reviewedAt}`。决议为 `APPROVE` 或 `RETURN`。
-- `timeline` 每项 `{type, by, at, note}`，事件类型 `CREATED`、`HANDOVER_REQUESTED`、`HANDOVER_ACCEPTED`、`FIX_SUBMITTED`、`FIX_RESUBMITTED`、`RETURNED`、`CLOSED`。
-- `allowedActions` 使用 `HANDOVER`、`ACCEPT`、`SUBMIT_FIX`、`REVIEW`。`reworkRequired` 在退回后的交接及接手期间继续为真，新增一轮整改后恢复为假。
+- `timeline` 每项 `{type, by, at, note}`，事件类型 `CREATED`、`HANDOVER_REQUESTED`、`HANDOVER_ACCEPTED`、`FIX_SUBMITTED`、`FIX_RESUBMITTED`、`RETURNED`、`CLOSED`、`REASSIGNED`、`FOLLOW_UP_NOTED`。
+- `allowedActions` 使用 `HANDOVER`、`ACCEPT`、`SUBMIT_FIX`、`REVIEW`、`REASSIGN`、`FOLLOW_UP`。`reworkRequired` 在退回后的交接及接手期间继续为真，新增一轮整改后恢复为假。
 
 | 接口 | 请求与响应 |
 | --- | --- |

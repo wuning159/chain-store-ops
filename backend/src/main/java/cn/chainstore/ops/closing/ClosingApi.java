@@ -12,13 +12,16 @@ import java.util.List;
 final class ClosingApi {
     private static final int MAX_NOTE_LENGTH = 2000;
 
-    enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN }
+    enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN, FOLLOW_UP }
     enum InspectionType { OPENING, CLOSING, ROUTINE }
     enum InspectionStatus { UPCOMING, PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
     enum Result { PASS, FAIL }
     enum Decision { APPROVE, RETURN }
-    enum EventType { CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED, REASSIGNED }
+    enum EventType {
+        CREATED, HANDOVER_REQUESTED, HANDOVER_ACCEPTED, FIX_SUBMITTED, FIX_RESUBMITTED, RETURNED, CLOSED, REASSIGNED,
+        FOLLOW_UP_NOTED
+    }
 
     record StoreChoice(String id, String name) {}
     record Actor(String id, String displayName) {}
@@ -54,19 +57,22 @@ final class ClosingApi {
                           @NotNull(message = "请选择检查结果") Result result,
                           @Size(max = MAX_NOTE_LENGTH, message = "检查说明过长") String note, String attachmentId) {}
 
-    record IssueSummary(String id, String code, String title, String storeId, String storeName, LocalDate businessDate,
-                        IssueStatus status, Actor assignee, boolean reworkRequired, List<Action> allowedActions) {}
+    record IssueSummary(String id, String code, String title, String storeId, String storeName, String storeZoneId,
+                        LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt, boolean overdue,
+                        long overdueMinutes, boolean reworkRequired, List<Action> allowedActions) {}
 
-    record IssueDetail(String id, String code, String title, String storeId, String storeName, LocalDate businessDate,
-                       IssueStatus status, Actor assignee, boolean reworkRequired, List<Action> allowedActions,
+    record IssueDetail(String id, String code, String title, String storeId, String storeName, String storeZoneId,
+                       LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt, boolean overdue,
+                       long overdueMinutes, boolean reworkRequired, List<Action> allowedActions,
                        InspectionLink inspection, Found found, Handover handover, List<ShiftChoice> handoverTargets,
                        List<Attempt> attempts, List<Event> timeline, List<ReassignmentTarget> reassignmentTargets) {
         IssueDetail(IssueSummary summary, InspectionLink inspection, Found found, Handover handover,
                     List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline,
                     List<ReassignmentTarget> reassignmentTargets) {
-            this(summary.id(), summary.code(), summary.title(), summary.storeId(), summary.storeName(),
-                summary.businessDate(), summary.status(), summary.assignee(), summary.reworkRequired(),
-                summary.allowedActions(), inspection, found, handover, targets, attempts, timeline, reassignmentTargets);
+            this(summary.id(), summary.code(), summary.title(), summary.storeId(), summary.storeName(), summary.storeZoneId(),
+                summary.businessDate(), summary.status(), summary.assignee(), summary.dueAt(), summary.overdue(),
+                summary.overdueMinutes(), summary.reworkRequired(), summary.allowedActions(), inspection, found, handover,
+                targets, attempts, timeline, reassignmentTargets);
         }
     }
 
@@ -89,4 +95,6 @@ final class ClosingApi {
     record ReassignmentRequest(@NotBlank(message = "请选择接手店员") String accountId,
                                @NotBlank(message = "请选择接手店员的班次") String shiftId,
                                @NotBlank(message = "请填写转派原因") @Size(max = MAX_NOTE_LENGTH) String note) {}
+    record FollowUpRequest(@NotBlank(message = "请填写跟进备注")
+                           @Size(max = MAX_NOTE_LENGTH, message = "跟进备注过长") String note) {}
 }

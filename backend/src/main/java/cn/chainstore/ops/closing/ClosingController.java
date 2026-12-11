@@ -64,6 +64,12 @@ class ClosingController {
         return service.reassign(actor, id, request);
     }
 
+    @PostMapping("/issues/{id}/follow-ups")
+    IssueDetail followUp(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
+                        @Valid @RequestBody FollowUpRequest request) {
+        return service.followUp(actor, id, request);
+    }
+
     @PostMapping("/issues/{id}/attempts")
     IssueDetail fix(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
                     @Valid @RequestBody FixRequest request) {
