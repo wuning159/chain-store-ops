@@ -8,8 +8,8 @@ const accounts = {
 } satisfies Record<Account['role'], Account>
 const north = { id: 'north', name: '北街店' }
 const south = { id: 'south', name: '南街店' }
-const empty = { onTimeCount: 0, lateCount: 0, missedCount: 0, pendingCount: 0, issueCount: 0, openIssueCount: 0 }
-const northStats = { onTimeCount: 3, lateCount: 1, missedCount: 2, pendingCount: 2, issueCount: 3, openIssueCount: 1 }
+const empty = { onTimeCount: 0, lateCount: 0, missedCount: 0, pendingCount: 0, issueCount: 0, openIssueCount: 0, adHocIssueCount: 0, openAdHocIssueCount: 0 }
+const northStats = { onTimeCount: 3, lateCount: 1, missedCount: 2, pendingCount: 2, issueCount: 3, openIssueCount: 1, adHocIssueCount: 4, openAdHocIssueCount: 2 }
 const southStats = { ...empty, onTimeCount: 1, missedCount: 1 }
 const asOf = '2026-12-10T04:15:00Z'
 const weekStart = '2026-12-07'
@@ -29,7 +29,7 @@ const currentReport = {
 const issue: IssueDetail = {
   id: 'north-issue', code: 'YC-0042', title: '后门门垫异常', storeId: north.id, storeName: north.name,
   businessDate, status: 'IN_PROGRESS', assignee: accounts.STAFF, reworkRequired: false, allowedActions: [],
-  inspection: { id: 'check-1', itemId: 'mat', itemTitle: '后门门垫异常' },
+  source: 'INSPECTION', area: null, inspection: { id: 'check-1', itemId: 'mat', itemTitle: '后门门垫异常' },
   found: { note: '门垫翘起', attachmentId: null, by: accounts.STAFF, at: asOf },
   handover: null, handoverTargets: [], attempts: [], timeline: [],
 }
@@ -72,6 +72,11 @@ test('总部按周和门店查看统计，打开重复异常并返回原筛选',
   await expect(page.getByText('2026-12-07 至 2026-12-13')).toBeVisible()
   await expect(page.getByText('63%', { exact: true })).toBeVisible()
   await expect(page.getByText('已提交 5 / 8')).toBeVisible()
+  const adHocMetric = page.locator('dl > div').filter({ has: page.getByText('随手报', { exact: true }) })
+  await expect(adHocMetric.locator('dd')).toHaveText('4')
+  await expect(adHocMetric).toContainText('当前未结 2')
+  await expect(page.getByRole('region', { name: '门店对比' }).getByRole('columnheader', { name: '随手报未结' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '按日明细' }).getByRole('columnheader', { name: '随手报未结' })).toBeVisible()
   await expect(page.getByRole('region', { name: '按日明细' }).getByRole('row')).toHaveCount(8)
   await expect(page.getByRole('region', { name: '门店对比' }).getByRole('row')).toHaveCount(3)
 
@@ -108,6 +113,7 @@ test('店长查看本店周报，无计入任务时完成率留空', async ({ pa
   await expect(page.getByRole('heading', { name: '门店对比' })).toHaveCount(0)
   await expect(page.getByLabel('门店', { exact: true })).toHaveCount(0)
   await expect(page.getByText('所选周暂无重复异常。')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test('店员直接访问门店周报时显示权限提示', async ({ page }) => {

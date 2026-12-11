@@ -18,12 +18,12 @@ const accounts = {
   STAFF: { ...owner, username: 'night', role: 'STAFF' },
 } satisfies Record<Account['role'], Account>
 const first: FollowUpIssue = {
-  id: 'north-issue', code: 'YC-0042', title: '后门门垫异常', storeId: north.storeId, storeName: north.storeName,
+  id: 'north-issue', source: 'INSPECTION', code: 'YC-0042', title: '后门门垫异常', storeId: north.storeId, storeName: north.storeName,
   storeZoneId: north.storeZoneId, businessDate, status: 'IN_PROGRESS', assignee: owner,
   dueAt: '2026-12-09T03:20:00Z', overdue: true, overdueMinutes: 1495,
 }
 const second: FollowUpIssue = {
-  id: 'south-issue', code: 'YC-0043', title: '烘干设备复核', storeId: south.storeId, storeName: south.storeName,
+  id: 'south-issue', source: 'AD_HOC', code: 'YC-0043', title: '烘干设备复核', storeId: south.storeId, storeName: south.storeName,
   storeZoneId: south.storeZoneId, businessDate, status: 'AWAITING_REVIEW', assignee: owner,
   dueAt: '2026-12-10T06:00:00Z', overdue: false, overdueMinutes: 0,
 }
@@ -70,13 +70,14 @@ test('总部查看各店逾期积压，按页和状态筛选', async ({ page }) 
   await page.getByLabel('仅看逾期').uncheck()
   await page.getByLabel('处理状态').selectOption('AWAITING_REVIEW')
   await expect(page.getByRole('heading', { name: second.title })).toBeVisible()
+  await expect(page.getByText(/YC-0043 · 随手报 · 南街店/)).toBeVisible()
   await expect(page.getByRole('heading', { name: north.storeName })).toBeVisible()
   await expect(page.getByText('负责人 林晓 · 截止 2026/12/10 14:00')).toBeVisible()
 })
 
 test('本店店长在原单添加跟进备注并保留队列筛选', async ({ page }) => {
   const detail: IssueDetail = {
-    ...first, reworkRequired: false, allowedActions: ['REASSIGN', 'FOLLOW_UP'],
+    ...first, area: null, reworkRequired: false, allowedActions: ['REASSIGN', 'FOLLOW_UP'],
     inspection: { id: 'check-1', itemId: 'mat', itemTitle: '后门门垫是否固定' },
     found: { note: '门垫翘起', attachmentId: null, by: owner, at: '2026-12-08T03:20:00Z' },
     handover: null, handoverTargets: [], attempts: [], timeline: [],

@@ -93,18 +93,16 @@
     </update>
 
     <sql id="issueQuery">
-        SELECT u.id, u.code, x.id AS item_id, i.id AS inspection_id, x.title, u.store_id, s.name AS store_name,
-               s.zone_id AS store_zone_id, i.business_date, u.status, u.due_at,
+        SELECT u.id, u.code, u.source, u.item_id, u.inspection_id, u.title, u.area, u.store_id, s.name AS store_name,
+               s.zone_id AS store_zone_id, u.business_date, u.status, u.due_at,
                u.assignee_id, a.display_name AS assignee_name, u.assignee_shift_id,
-               COALESCE(x.note, '') AS found_note, x.attachment_id AS found_attachment_id, i.submitted_by AS found_by_id,
-               f.display_name AS found_by_name, i.submitted_at AS found_at, h.target_shift_id AS pending_shift_id,
+               u.found_note, u.found_attachment_id, u.found_by_id,
+               f.display_name AS found_by_name, u.found_at, h.target_shift_id AS pending_shift_id,
                latest.id AS latest_attempt_id, COALESCE(latest.sequence, 0) AS latest_sequence, latest.decision AS latest_decision
-        FROM issues u
-        JOIN inspection_items x ON x.id = u.item_id
-        JOIN inspections i ON i.id = x.inspection_id
+        FROM issues_with_origin u
         JOIN stores s ON s.id = u.store_id
         JOIN accounts a ON a.id = u.assignee_id
-        JOIN accounts f ON f.id = i.submitted_by
+        JOIN accounts f ON f.id = u.found_by_id
         LEFT JOIN issue_handovers h ON h.issue_id = u.id AND h.accepted_at IS NULL AND h.cancelled_at IS NULL
         LEFT JOIN LATERAL (
             SELECT id, sequence, decision FROM issue_attempts WHERE issue_id = u.id ORDER BY sequence DESC LIMIT 1
@@ -113,9 +111,9 @@
     <select id="issues" resultType="cn.chainstore.ops.closing.ClosingMapper$Issue">
         <include refid="issueQuery"/>
         WHERE u.store_id = #{storeId}
-        AND (i.business_date = #{date}
-        <if test="includeOpenEarlier"> OR (i.business_date &lt; #{date} AND u.status &lt;&gt; 'CLOSED')</if>)
-        ORDER BY i.business_date DESC, u.code, u.id
+        AND (u.business_date = #{date}
+        <if test="includeOpenEarlier"> OR (u.business_date &lt; #{date} AND u.status &lt;&gt; 'CLOSED')</if>)
+        ORDER BY u.business_date DESC, u.code, u.id
     </select>
     <select id="issue" resultType="cn.chainstore.ops.closing.ClosingMapper$Issue">
         <include refid="issueQuery"/>
@@ -124,9 +122,26 @@
     <select id="lockIssue" resultType="string" useCache="false" flushCache="true">
         SELECT id FROM issues WHERE id = #{id} FOR UPDATE
     </select>
+    <select id="lockReporter" resultType="string" useCache="false" flushCache="true">
+        SELECT id FROM accounts WHERE id = #{accountId} FOR NO KEY UPDATE
+    </select>
+    <select id="findReport" resultType="cn.chainstore.ops.closing.ClosingMapper$ReportReplay">
+        SELECT u.id AS issue_id,
+               r.title = #{request.title} AND r.area = #{request.area} AND r.note = #{request.note}
+               AND r.attachment_id IS NOT DISTINCT FROM #{request.attachmentId,jdbcType=VARCHAR}
+               AND r.initial_account_id = #{request.accountId} AND r.initial_shift_id = #{request.shiftId} AS same_content
+        FROM issue_reports r JOIN issues u ON u.report_id = r.id
+        WHERE r.store_id = #{storeId} AND r.reported_by = #{reportedBy} AND r.request_id = #{request.requestId}::uuid
+    </select>
+    <insert id="insertReport">
+        INSERT INTO issue_reports (id, store_id, reported_by, request_id, business_date, reported_at, title, area,
+                                   note, attachment_id, initial_account_id, initial_shift_id)
+        VALUES (#{id}, #{storeId}, #{reportedBy}, #{request.requestId}::uuid, #{businessDate}, #{at}, #{request.title},
+                #{request.area}, #{request.note}, #{request.attachmentId}, #{request.accountId}, #{request.shiftId})
+    </insert>
     <insert id="createIssue">
-        INSERT INTO issues (id, code, item_id, store_id, status, assignee_id, assignee_shift_id, due_at)
-        SELECT #{id}, 'YC-' || lpad(n, greatest(4, length(n)), '0'), #{itemId}, #{storeId},
+        INSERT INTO issues (id, code, item_id, report_id, store_id, status, assignee_id, assignee_shift_id, due_at)
+        SELECT #{id}, 'YC-' || lpad(n, greatest(4, length(n)), '0'), #{itemId}, #{reportId}, #{storeId},
                'IN_PROGRESS', #{accountId}, #{shiftId}, #{dueAt}
         FROM (SELECT nextval('issue_code_sequence')::text AS n) code
     </insert>

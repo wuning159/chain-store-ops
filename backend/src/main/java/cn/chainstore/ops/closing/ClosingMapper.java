@@ -17,9 +17,10 @@ interface ClosingMapper {
     record Check(String id, String storeId, String storeName, String storeZoneId, String shiftId, String shiftName,
                  String title, LocalDate businessDate, InspectionType inspectionType, int roundNumber, String roundName,
                  OffsetDateTime availableAt, OffsetDateTime dueAt, OffsetDateTime submittedAt) {}
-    record Issue(String id, String code, String itemId, String inspectionId, String title, String storeId,
-                 String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status, OffsetDateTime dueAt,
-                 String assigneeId, String assigneeName, String assigneeShiftId, String foundNote, String foundAttachmentId, String foundById,
+    record Issue(String id, String code, IssueSource source, String itemId, String inspectionId, String title, String area,
+                 String storeId, String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status,
+                 OffsetDateTime dueAt, String assigneeId, String assigneeName, String assigneeShiftId,
+                 String foundNote, String foundAttachmentId, String foundById,
                  String foundByName, OffsetDateTime foundAt, String pendingShiftId, String latestAttemptId,
                  int latestSequence, Decision latestDecision) {}
     record HandoverRow(String id, String targetShiftId, String targetShiftName, String done, String next,
@@ -29,6 +30,7 @@ interface ClosingMapper {
                       String submittedByName, OffsetDateTime submittedAt, Decision decision, String reason,
                       String reviewedById, String reviewedByName, OffsetDateTime reviewedAt) {}
     record EventRow(EventType type, String actorId, String actorName, OffsetDateTime occurredAt, String note) {}
+    record ReportReplay(String issueId, boolean sameContent) {}
 
     List<PlanTarget> planTargets();
     String planOrganization(@Param("id") String id);
@@ -53,8 +55,14 @@ interface ClosingMapper {
                        @Param("includeOpenEarlier") boolean includeOpenEarlier);
     Issue issue(@Param("id") String id);
     String lockIssue(@Param("id") String id);
-    int createIssue(@Param("id") String id, @Param("itemId") String itemId, @Param("storeId") String storeId,
-                    @Param("accountId") String accountId, @Param("shiftId") String shiftId,
+    String lockReporter(@Param("accountId") String accountId);
+    ReportReplay findReport(@Param("storeId") String storeId, @Param("reportedBy") String reportedBy,
+                            @Param("request") ReportRequest request);
+    int insertReport(@Param("id") String id, @Param("storeId") String storeId, @Param("reportedBy") String reportedBy,
+                     @Param("businessDate") LocalDate businessDate, @Param("at") OffsetDateTime at,
+                     @Param("request") ReportRequest request);
+    int createIssue(@Param("id") String id, @Param("itemId") String itemId, @Param("reportId") String reportId,
+                    @Param("storeId") String storeId, @Param("accountId") String accountId, @Param("shiftId") String shiftId,
                     @Param("dueAt") OffsetDateTime dueAt);
     int moveIssue(@Param("id") String id, @Param("expected") IssueStatus expected,
                   @Param("status") IssueStatus status, @Param("assigneeId") String assigneeId,

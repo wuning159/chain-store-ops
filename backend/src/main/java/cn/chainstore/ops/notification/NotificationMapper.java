@@ -13,12 +13,11 @@ import org.apache.ibatis.annotations.Update;
 interface NotificationMapper {
     @Select("""
         <script>
-        SELECT n.id::text AS id, n.kind, u.id AS issue_id, u.code AS issue_code, x.title AS issue_title,
+        SELECT n.id::text AS id, n.kind, u.id AS issue_id, u.code AS issue_code, u.title AS issue_title,
                s.name AS store_name, s.zone_id AS store_zone_id, n.created_at, n.read_at
         FROM issue_notifications n
-        JOIN issues u ON u.id = n.issue_id AND u.store_id = n.store_id
+        JOIN issues_with_origin u ON u.id = n.issue_id AND u.store_id = n.store_id
         JOIN stores s ON s.id = n.store_id
-        JOIN inspection_items x ON x.id = u.item_id AND x.store_id = n.store_id
         WHERE n.recipient_id = #{recipientId} AND n.store_id = #{storeId}
         <if test="unreadOnly">AND n.read_at IS NULL</if>
         ORDER BY n.created_at DESC, n.id DESC

@@ -20,13 +20,14 @@ final class WeeklyReportApi {
                           String latestIssueId) {}
 
     record Stats(long onTimeCount, long lateCount, long missedCount, long pendingCount, long issueCount,
-                 long openIssueCount) {
-        static final Stats ZERO = new Stats(0, 0, 0, 0, 0, 0);
+                 long openIssueCount, long adHocIssueCount, long openAdHocIssueCount) {
+        static final Stats ZERO = new Stats(0, 0, 0, 0, 0, 0, 0, 0);
 
         Stats plus(Stats other) {
             return new Stats(onTimeCount + other.onTimeCount, lateCount + other.lateCount,
                 missedCount + other.missedCount, pendingCount + other.pendingCount, issueCount + other.issueCount,
-                openIssueCount + other.openIssueCount);
+                openIssueCount + other.openIssueCount, adHocIssueCount + other.adHocIssueCount,
+                openAdHocIssueCount + other.openAdHocIssueCount);
         }
     }
 }

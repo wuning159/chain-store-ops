@@ -6,5 +6,6 @@ public enum NoticeKind {
     FIX_RETURNED,
     ISSUE_CLOSED,
     REASSIGNED,
+    REPORT_ASSIGNED,
     ISSUE_OVERDUE
 }

@@ -6,10 +6,12 @@ import static cn.chainstore.ops.common.ApiException.*;
 import cn.chainstore.ops.attachment.AttachmentService;
 import cn.chainstore.ops.closing.ClosingMapper.Check;
 import cn.chainstore.ops.closing.ClosingMapper.Issue;
+import cn.chainstore.ops.closing.ClosingMapper.ReportReplay;
 import cn.chainstore.ops.identity.Account;
 import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Role;
 import cn.chainstore.ops.identity.Shift;
+import cn.chainstore.ops.identity.Store;
 import cn.chainstore.ops.notification.IssueNoticePublisher;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -140,7 +142,7 @@ class ClosingService {
             if (submitted.result() == Result.FAIL && item.createsIssue()) {
                 String issueId = UUID.randomUUID().toString();
                 // 创建时固化截止时间，后续人员和状态变化沿用同一时限。
-                mapper.createIssue(issueId, item.id(), storeId, actor.id(), check.shiftId(), at.plusHours(issueSlaHours));
+                mapper.createIssue(issueId, item.id(), null, storeId, actor.id(), check.shiftId(), at.plusHours(issueSlaHours));
                 mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, submitted.note());
             }
         }
@@ -150,6 +152,58 @@ class ClosingService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public IssueDetail issue(Account actor, String id) {
         return issueDetail(actor, requireIssue(actor, id));
+    }
+
+    @Transactional(readOnly = true)
+    public ReportTargets reportTargets(Account actor) {
+        requireReporter(actor);
+        List<ReassignmentTarget> targets = mapper.reassignmentTargets(actor.storeId()).stream()
+            .filter(target -> actor.role() == Role.MANAGER || actor.id().equals(target.accountId())).toList();
+        return new ReportTargets(actor.storeId(), targets);
+    }
+
+    @Transactional
+    public IssueDetail report(Account actor, ReportRequest request) {
+        identity.requireCurrentBusinessActor(actor);
+        requireReporter(actor);
+        String storeId = actor.storeId();
+        // 同一上报人的并发请求串行查重，重放原请求时无需重新占用照片或校验已变更的班次。
+        mapper.lockReporter(actor.id());
+        ReportReplay prior = mapper.findReport(storeId, actor.id(), request);
+        if (prior != null) {
+            if (!prior.sameContent()) {
+                throw conflict("同一上报请求已用于其他内容");
+            }
+            mapper.lockIssue(prior.issueId());
+            return issueDetail(actor, requireIssue(actor, prior.issueId()));
+        }
+        if (actor.role() == Role.STAFF && !actor.id().equals(request.accountId())) {
+            throw forbidden("店员上报时只能选择本人");
+        }
+        boolean eligible = mapper.reassignmentTargets(storeId).stream()
+            .anyMatch(target -> target.accountId().equals(request.accountId()) && target.shiftId().equals(request.shiftId()));
+        if (!eligible) {
+            throw badRequest("请选择本店有资格处理异常的店员和班次");
+        }
+        if (request.attachmentId() != null) {
+            attachments.claim(request.attachmentId(), actor, storeId);
+        }
+        Store store = identity.requireStore(actor, storeId);
+        OffsetDateTime at = now();
+        String issueId = UUID.randomUUID().toString();
+        mapper.insertReport(issueId, storeId, actor.id(), identity.businessDate(store, at.toInstant()), at, request);
+        mapper.createIssue(issueId, null, issueId, storeId, request.accountId(), request.shiftId(), at.plusHours(issueSlaHours));
+        mapper.addEvent(issueId, EventType.CREATED, actor.id(), at, request.note());
+        if (actor.role() == Role.MANAGER) {
+            notices.reportAssigned(issueId, storeId, request.accountId(), at);
+        }
+        return issueDetail(actor, requireIssue(actor, issueId));
+    }
+
+    private static void requireReporter(Account actor) {
+        if (actor.role() != Role.STAFF && actor.role() != Role.MANAGER) {
+            throw forbidden("只有店员和店长可以随手报");
+        }
     }
 
     @Transactional
@@ -394,7 +448,7 @@ class ClosingService {
         }
         boolean overdue = open && IssueDeadline.isOverdue(issue.dueAt(), at);
         long overdueMinutes = overdue ? IssueDeadline.overdueMinutes(issue.dueAt(), at) : 0;
-        return new IssueSummary(issue.id(), issue.code(), issue.title(), issue.storeId(), issue.storeName(),
+        return new IssueSummary(issue.id(), issue.code(), issue.source(), issue.title(), issue.storeId(), issue.storeName(),
             issue.storeZoneId(), issue.businessDate(), issue.status(), new Actor(issue.assigneeId(), issue.assigneeName()),
             issue.dueAt(), overdue, overdueMinutes, issue.latestDecision() == Decision.RETURN, actions);
     }
@@ -406,7 +460,8 @@ class ClosingService {
                 .filter(target -> !target.accountId().equals(issue.assigneeId())).toList()
             : List.<ReassignmentTarget>of();
         var summary = issueSummary(actor, issue, shifts, !assignees.isEmpty(), now());
-        var link = new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title());
+        InspectionLink link = issue.source() == IssueSource.INSPECTION
+            ? new InspectionLink(issue.inspectionId(), issue.itemId(), issue.title()) : null;
         var found = new Found(issue.foundNote(), issue.foundAttachmentId(),
             new Actor(issue.foundById(), issue.foundByName()), issue.foundAt());
         var latest = mapper.latestHandover(issue.id());
@@ -423,7 +478,7 @@ class ClosingService {
         }).toList();
         var timeline = mapper.events(issue.id()).stream().map(row -> new Event(row.type(),
             new Actor(row.actorId(), row.actorName()), row.occurredAt(), row.note())).toList();
-        return new IssueDetail(summary, link, found, handover, targets, attempts, timeline, assignees);
+        return new IssueDetail(summary, issue.area(), link, found, handover, targets, attempts, timeline, assignees);
     }
 
     private OffsetDateTime now() {

@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/reports/weekly', name: 'weekly-report', component: () => import('./views/WeeklyReportView.vue') },
     { path: '/notifications', name: 'notifications', component: () => import('./views/NotificationsView.vue') },
     { path: '/inspections/:id', name: 'inspection', component: () => import('./views/InspectionView.vue') },
+    { path: '/issues/report', name: 'issue-report', component: () => import('./views/IssueReportView.vue') },
     { path: '/issues/:id', component: () => import('./views/IssueView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

@@ -47,8 +47,8 @@ public class AttachmentService {
     public Attachment upload(Account actor, String storeId, MultipartFile file) {
         identities.requireCurrentBusinessActor(actor);
         identities.requireStore(actor, storeId);
-        if (actor.role() != Role.STAFF) {
-            throw ApiException.forbidden("只有店员可以上传检查和整改照片");
+        if (actor.role() != Role.STAFF && actor.role() != Role.MANAGER) {
+            throw ApiException.forbidden("只有店员和店长可以上传现场照片");
         }
         if (file.isEmpty() || file.getSize() > MAX_BYTES) {
             throw ApiException.badRequest("请选择一张不超过 10 MiB 的照片");
@@ -70,7 +70,7 @@ public class AttachmentService {
         return attachment;
     }
 
-    // 附件标记随检查项或整改轮次一起提交，业务事务回滚时允许重新绑定。
+    // 附件绑定与检查、随手报或整改轮次一起提交，业务事务回滚时允许重新绑定。
     @Transactional(propagation = Propagation.MANDATORY)
     public void claim(String attachmentId, Account actor, String storeId) {
         if (!StringUtils.hasText(attachmentId)) {

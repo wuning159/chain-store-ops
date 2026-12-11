@@ -147,7 +147,7 @@ onUnmounted(() => activeRequest?.abort())
                 <span class="badge">{{ issueStatus(issue) }}</span>
                 <span v-if="issue.overdue" class="badge overdue">逾期 {{ overdueDuration(issue.overdueMinutes) }}</span>
               </div>
-              <p>{{ issue.code }} · {{ issue.storeName }} · 营业日 {{ issue.businessDate }}</p>
+              <p>{{ issue.code }} · {{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }} · {{ issue.storeName }} · 营业日 {{ issue.businessDate }}</p>
               <p>负责人 {{ issue.assignee.displayName }} · 截止 {{ formatDateTime(issue.dueAt, issue.storeZoneId) }}</p>
             </div>
             <RouterLink

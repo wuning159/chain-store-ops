@@ -8,7 +8,7 @@ const issue: IssueDetail = {
   id: 'back-door', code: 'YC-0042', title: '后门未锁', storeId: 'north', storeName: '北街店',
   storeZoneId: 'Asia/Shanghai', businessDate, status: 'AWAITING_ACCEPTANCE', assignee: staff,
   reworkRequired: false, allowedActions: [],
-  inspection: { id: 'check-1', itemId: 'door', itemTitle: '确认后门已锁' },
+  source: 'INSPECTION', area: null, inspection: { id: 'check-1', itemId: 'door', itemTitle: '确认后门已锁' },
   found: { note: '后门未锁', attachmentId: null, by: staff, at },
   handover: null, handoverTargets: [], attempts: [], timeline: [],
 }
@@ -60,6 +60,12 @@ async function mockInbox(page: Page, account: Account, notices: IssueNotificatio
 }
 
 test.use({ timezoneId: 'America/Los_Angeles' })
+
+test('店员能在消息中辨认随手报指派', async ({ page }) => {
+  await mockInbox(page, staff, [{ ...first, kind: 'REPORT_ASSIGNED' }])
+  await page.goto('/notifications')
+  await expect(page.getByRole('heading', { name: '随手报待处理 · 后门未锁' })).toBeVisible()
+})
 
 test('店员从消息打开原单后已读，返回时保留未读筛选并可全部标为已读', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

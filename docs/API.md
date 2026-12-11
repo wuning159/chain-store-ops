@@ -41,13 +41,13 @@
 
 返回 `{asOf,stores,issues,total,page,pageSize}`。`stores` 包含可见门店的 `storeId`、`storeName`、`storeZoneId`、`openCount`、`overdueCount`、`awaitingAcceptance`、`inProgress`、`awaitingReview` 和 `maxOverdueMinutes`。汇总覆盖所有可见门店，列表筛选和分页只影响 `issues` 与 `total`。`issues` 每项为 `{id,code,title,storeId,storeName,storeZoneId,businessDate,status,assignee,dueAt,overdue,overdueMinutes}`。
 
-`IssueSummary` 与详情同时返回 `storeZoneId`、`dueAt`、`overdue` 和 `overdueMinutes`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
+跟进列表、`IssueSummary` 和详情均返回来源 `source`（`INSPECTION` 或 `AD_HOC`）、`storeZoneId`、`dueAt`、`overdue` 和 `overdueMinutes`。汇总与列表的分钟数按实际超过截止的整分钟计算。到达截止时刻仍算按时，关单后不计超时。
 
 本店店长通过 `POST /api/issues/{id}/follow-ups` 提交 `{note}`。在开放的异常单中，`allowedActions` 包含 `FOLLOW_UP`。成功返回最新异常详情，时间线新增 `FOLLOW_UP_NOTED`，保留原负责人、状态和截止时间。异常已关闭时返回 `409`。
 
 ## 站内消息
 
-店员和店长可读取自己的站内消息，范围限当前门店。消息类型为 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_CLOSED`、`REASSIGNED` 或 `ISSUE_OVERDUE`。
+店员和店长可读取自己的站内消息，范围限当前门店。消息类型为 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_CLOSED`、`REASSIGNED`、`ISSUE_OVERDUE` 或 `REPORT_ASSIGNED`（店长上报后通知初始负责人）。
 
 | 接口 | 请求和响应 |
 | --- | --- |
@@ -62,7 +62,7 @@
 
 总部和店长通过 `GET /api/reports/weekly` 查看周报。可选参数为 `weekStart`（周内任意 `YYYY-MM-DD` 日期）和 `storeId`。后端将日期对齐该周周一。省略日期时使用所选门店的当前营业周，总部未选择门店时使用第一家可见门店的营业周。结果中的 `weekEnd` 为周日。
 
-返回 `{weekStart,weekEnd,asOf,stores,summary,byStore,daily,recurring}`。`stores` 列出可见门店 `{id,name}`，`byStore` 每项为 `{storeId,storeName,stats}`，`daily` 包含七天的 `{date,stats}`。`summary` 和 `stats` 均为 `{onTimeCount,lateCount,missedCount,pendingCount,issueCount,openIssueCount}`，按检查单原营业日归集。
+返回 `{weekStart,weekEnd,asOf,stores,summary,byStore,daily,recurring}`。`stores` 列出可见门店 `{id,name}`，`byStore` 每项为 `{storeId,storeName,stats}`，`daily` 包含七天的 `{date,stats}`。`summary` 和 `stats` 均含 `onTimeCount,lateCount,missedCount,pendingCount,issueCount,openIssueCount`，按检查单原营业日归集。另含 `adHocIssueCount`（随手报总数）、`openAdHocIssueCount`（其中当前未结数），按上报时的门店营业日归集。
 
 `recurring` 每项为 `{title,area,occurrences,affectedStores,openCount,latestIssueId}`，按同名同区域的检查项统计重复异常。仅返回出现两次及以上的前十组。报告按当前状态统计，未到期检查与逾期未交分别计数，补交记录仍归原周。
 
@@ -104,13 +104,24 @@ Web 端压缩后仍使用相同的 multipart 上传接口。检查草稿保存�
 
 ## 异常整改
 
+### 随手报入口
+
+| 接口 | 请求与响应 |
+| --- | --- |
+| `GET /api/issues/report-targets` | 返回 `{storeId,targets:[{accountId,displayName,shiftId,shiftName}]}`。店员只看自己可用的班次，店长看本店可处理的店员及班次。 |
+| `POST /api/issues/reports` | 提交 `{requestId,title,area,note,attachmentId,accountId,shiftId}`，返回异常详情。标题、区域、说明分别限 120、80、2000 字符，均为必填。现场照可选，由上报人先通过附件接口上传。 |
+
+两个入口均限店员和店长。门店、营业日和发现人取自服务端。一份表单使用一个 UUID 作为 `requestId`。同一发起人在本店重试相同内容返回该单的当前详情，更改内容重用该键返回 `409`。店长在本店上传现场照与上报，整改仍由单据当前有资格的店员提交。
+
+### 单据和流转
+
 异常列表项 `IssueSummary`：
 `{id, code, title, storeId, storeName, businessDate, status, assignee, reworkRequired, allowedActions}`。
 人员摘要 `Actor` 为 `{id, displayName}`。状态为 `IN_PROGRESS`、`AWAITING_ACCEPTANCE`、`AWAITING_REVIEW`、`CLOSED`。
 
 异常详情在 `IssueSummary` 之外增加以下字段：
 
-- `inspection: {id, itemId, itemTitle}`。
+- `source` 表示来源。`inspection: {id, itemId, itemTitle}` 供检查异常追溯原检查项，随手报为 `null`。`area` 是发现区域。
 - `found: {note, attachmentId, by, at}`，其中 `by` 为 `Actor`。
 - `handover: {id, targetShiftId, targetShiftName, done, next, requestedBy, requestedAt, acceptedBy, acceptedAt}` 或空。`handoverTargets` 每项 `{id, name}`。
 - `attempts` 每项 `{id, sequence, note, attachmentId, submittedBy, submittedAt, review}`，`review` 为空或 `{decision, reason, reviewedBy, reviewedAt}`。决议为 `APPROVE` 或 `RETURN`。

@@ -8,14 +8,18 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 
 final class ClosingApi {
     private static final int MAX_NOTE_LENGTH = 2000;
+    private static final int MAX_REPORT_TITLE_LENGTH = 120;
+    private static final int MAX_REPORT_AREA_LENGTH = 80;
 
     enum Action { SUBMIT, HANDOVER, ACCEPT, SUBMIT_FIX, REVIEW, REASSIGN, FOLLOW_UP }
     enum InspectionType { OPENING, CLOSING, ROUTINE }
     enum InspectionStatus { UPCOMING, PENDING, OVERDUE, SUBMITTED }
     enum IssueStatus { IN_PROGRESS, AWAITING_ACCEPTANCE, AWAITING_REVIEW, CLOSED }
+    enum IssueSource { INSPECTION, AD_HOC }
     enum Result { PASS, FAIL }
     enum Decision { APPROVE, RETURN }
     enum EventType {
@@ -27,6 +31,13 @@ final class ClosingApi {
     record Actor(String id, String displayName) {}
     record ShiftChoice(String id, String name) {}
     record ReassignmentTarget(String accountId, String displayName, String shiftId, String shiftName) {}
+    record ReportTargets(String storeId, List<ReassignmentTarget> targets) {}
+    record ReportRequest(@NotNull(message = "缺少上报请求标识") UUID requestId,
+                         @NotBlank(message = "请填写标题") @Size(max = MAX_REPORT_TITLE_LENGTH, message = "标题过长") String title,
+                         @NotBlank(message = "请填写区域") @Size(max = MAX_REPORT_AREA_LENGTH, message = "区域过长") String area,
+                         @NotBlank(message = "请填写现场说明") @Size(max = MAX_NOTE_LENGTH, message = "现场说明过长") String note,
+                         String attachmentId, @NotBlank(message = "请选择负责人") String accountId,
+                         @NotBlank(message = "请选择执行班次") String shiftId) {}
 
     record Workspace(LocalDate businessDate, List<StoreChoice> stores, List<InspectionSummary> inspections,
                      List<IssueSummary> issues) {}
@@ -57,20 +68,21 @@ final class ClosingApi {
                           @NotNull(message = "请选择检查结果") Result result,
                           @Size(max = MAX_NOTE_LENGTH, message = "检查说明过长") String note, String attachmentId) {}
 
-    record IssueSummary(String id, String code, String title, String storeId, String storeName, String storeZoneId,
-                        LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt, boolean overdue,
-                        long overdueMinutes, boolean reworkRequired, List<Action> allowedActions) {}
+    record IssueSummary(String id, String code, IssueSource source, String title, String storeId, String storeName,
+                        String storeZoneId, LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt,
+                        boolean overdue, long overdueMinutes, boolean reworkRequired, List<Action> allowedActions) {}
 
-    record IssueDetail(String id, String code, String title, String storeId, String storeName, String storeZoneId,
-                       LocalDate businessDate, IssueStatus status, Actor assignee, OffsetDateTime dueAt, boolean overdue,
+    record IssueDetail(String id, String code, IssueSource source, String title, String area, String storeId,
+                       String storeName, String storeZoneId, LocalDate businessDate, IssueStatus status, Actor assignee,
+                       OffsetDateTime dueAt, boolean overdue,
                        long overdueMinutes, boolean reworkRequired, List<Action> allowedActions,
                        InspectionLink inspection, Found found, Handover handover, List<ShiftChoice> handoverTargets,
                        List<Attempt> attempts, List<Event> timeline, List<ReassignmentTarget> reassignmentTargets) {
-        IssueDetail(IssueSummary summary, InspectionLink inspection, Found found, Handover handover,
+        IssueDetail(IssueSummary summary, String area, InspectionLink inspection, Found found, Handover handover,
                     List<ShiftChoice> targets, List<Attempt> attempts, List<Event> timeline,
                     List<ReassignmentTarget> reassignmentTargets) {
-            this(summary.id(), summary.code(), summary.title(), summary.storeId(), summary.storeName(), summary.storeZoneId(),
-                summary.businessDate(), summary.status(), summary.assignee(), summary.dueAt(), summary.overdue(),
+            this(summary.id(), summary.code(), summary.source(), summary.title(), area, summary.storeId(), summary.storeName(),
+                summary.storeZoneId(), summary.businessDate(), summary.status(), summary.assignee(), summary.dueAt(), summary.overdue(),
                 summary.overdueMinutes(), summary.reworkRequired(), summary.allowedActions(), inspection, found, handover,
                 targets, attempts, timeline, reassignmentTargets);
         }

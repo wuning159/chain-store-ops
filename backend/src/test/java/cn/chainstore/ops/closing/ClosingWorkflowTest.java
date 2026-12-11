@@ -3,7 +3,6 @@ package cn.chainstore.ops.closing;
 import static cn.chainstore.ops.identity.DemoIdentity.STORE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -11,14 +10,10 @@ import cn.chainstore.ops.identity.Store;
 import cn.chainstore.ops.notification.IssueNoticePublisher;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,63 +21,35 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.StreamSupport;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("demo")
 @EnabledIfEnvironmentVariable(named = "CHAINSTORE_TEST_DB_URL", matches = ".+")
-class ClosingWorkflowTest {
+class ClosingWorkflowTest extends WorkflowTestSupport {
     private static final String SCHEMA = "closing_test_" + UUID.randomUUID().toString().replace("-", "");
-    private static final String PASSWORD = UUID.randomUUID().toString();
-    private static final Instant NIGHT = Instant.parse("2026-06-10T15:55:00Z");
     private static final Instant MORNING = Instant.parse("2026-06-10T23:30:00Z");
     private static final String FOLLOW_UP_PATH = "/api/follow-up";
     private static final String NOTIFICATIONS_PATH = "/api/notifications";
     private static final String WEEKLY_REPORT_PATH = "/api/reports/weekly";
 
-    @Autowired MockMvc mvc;
-    @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
     @Autowired SqlSessionTemplate sqlSession;
     @Autowired ClosingGeneration generation;
     @Autowired IssueNoticePublisher notices;
-    @Autowired TestClock clock;
-    private final JsonMapper json = JsonMapper.builder().build();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", () -> {
-            String url = System.getenv("CHAINSTORE_TEST_DB_URL");
-            return url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA;
-        });
-        properties.add("spring.datasource.username", () -> System.getenv("CHAINSTORE_TEST_DB_USER"));
-        properties.add("spring.datasource.password", () -> System.getenv("CHAINSTORE_TEST_DB_PASSWORD"));
-        properties.add("spring.datasource.hikari.maximum-pool-size", () -> "5");
-        properties.add("spring.flyway.default-schema", () -> SCHEMA);
-        properties.add("CHAINSTORE_DEMO_PASSWORD", () -> PASSWORD);
+        configureSchema(properties, SCHEMA);
     }
 
     @AfterAll
@@ -133,6 +100,8 @@ class ClosingWorkflowTest {
 
         String issue = "/api/issues/" + issueId;
         var created = read(night, issue);
+        assertThat(created.path("source").asText()).isEqualTo("INSPECTION");
+        assertThat(created.at("/inspection/itemId").asText()).isEqualTo(items.get(0).get("id").asText());
         assertThat(created.path("code").asText()).isEqualTo("YC-0042");
         var deadline = NIGHT.plus(Duration.ofHours(24));
         assertDeadline(created, deadline, false, 0);
@@ -889,20 +858,6 @@ class ClosingWorkflowTest {
         jdbc.update("INSERT INTO staff_shifts VALUES ('night', 'north-street', 'morning-shift')");
     }
 
-    // 业务集成测试用真实附件元数据执行绑定，真实 S3 字节读写可单独验证。
-    private String attachment(String uploader) {
-        return attachment(uploader, "north-street");
-    }
-
-    private String attachment(String uploader, String storeId) {
-        var id = UUID.randomUUID().toString();
-        jdbc.update("""
-            INSERT INTO attachments (id, store_id, uploader_id, object_key, file_name, content_type, byte_size)
-            VALUES (?, ?, ?, ?, '证据.png', 'image/png', 64)
-            """, id, storeId, uploader, "photos/" + id);
-        return id;
-    }
-
     private Map<String, ?> inspection(JsonNode items, String photo) {
         return Map.of("items", List.of(
             Map.of("itemId", items.get(0).path("id").asText(), "result", "FAIL", "note", "门垫翘边", "attachmentId", photo),
@@ -912,32 +867,6 @@ class ClosingWorkflowTest {
 
     private Map<String, String> fix(String photo) {
         return Map.of("note", "已处理地垫", "attachmentId", photo);
-    }
-
-    private Client login(String username) throws Exception {
-        return login(username, PASSWORD);
-    }
-
-    private Client login(String username, String password) throws Exception {
-        var csrf = mvc.perform(get("/api/csrf")).andExpect(status().isOk()).andReturn();
-        var anonymous = (MockHttpSession) csrf.getRequest().getSession(false);
-        var token = body(csrf);
-        var loggedIn = mvc.perform(post("/api/session").session(anonymous).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-            .param("username", username).param("password", password)
-            .header(token.path("headerName").asText(), token.path("token").asText()))
-            .andExpect(status().isNoContent()).andReturn();
-        var session = (MockHttpSession) loggedIn.getRequest().getSession(false);
-        var fresh = body(mvc.perform(get("/api/csrf").session(session)).andExpect(status().isOk()).andReturn());
-        return new Client(username, session, fresh.path("headerName").asText(), fresh.path("token").asText());
-    }
-
-    private JsonNode read(Client client, String path) throws Exception {
-        return body(mvc.perform(get(path).session(client.session())).andExpect(status().isOk()).andReturn());
-    }
-
-    private JsonNode write(Client client, String path, Map<String, ?> payload, int expected) throws Exception {
-        return body(mvc.perform(client.post(path).content(json.writeValueAsBytes(payload)))
-            .andExpect(status().is(expected)).andReturn());
     }
 
     private void update(Client client, String path, Map<String, ?> payload, int expected) throws Exception {
@@ -951,33 +880,8 @@ class ClosingWorkflowTest {
         return mvc.perform(client.post(path)).andReturn().getResponse().getStatus();
     }
 
-    private JsonNode body(MvcResult result) throws Exception {
-        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-    }
-
     private List<String> texts(JsonNode array) {
         return array.valueStream().map(JsonNode::asText).toList();
     }
 
-    private record Client(String username, MockHttpSession session, String header, String token) {
-        org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder post(String path) {
-            return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
-                .session(session).header(header, token).contentType(MediaType.APPLICATION_JSON);
-        }
-    }
-
-    @TestConfiguration
-    static class TestTime {
-        @Bean @Primary TestClock testClock() {
-            return new TestClock();
-        }
-    }
-
-    private static final class TestClock extends Clock {
-        private final AtomicReference<Instant> at = new AtomicReference<>(NIGHT);
-
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
-        @Override public Instant instant() { return at.get(); }
-    }
 }

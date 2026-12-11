@@ -17,6 +17,7 @@ const labels: Record<NotificationKind, string> = {
   FIX_RETURNED: '退回补改',
   ISSUE_CLOSED: '整改已通过',
   REASSIGNED: '店长转派',
+  REPORT_ASSIGNED: '随手报待处理',
   ISSUE_OVERDUE: '异常逾期',
 }
 const notices = ref<NotificationPage>()

@@ -103,7 +103,9 @@ Headquarters can look up the closing check by its original business date even wh
 
 The **inbox (消息)** sends handover, review, rework, and overdue reminders to the relevant staff or managers with links to the original issue.
 
-**Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring issues. Headquarters can filter by store, and managers can review their store's daily results.
+Staff and managers can report a leaking fridge or other unplanned issue directly from the workspace. Staff take ownership under their shift. Managers can assign the issue to an employee at their store. Evidence, handovers, and each fix stay on the same issue.
+
+**Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring inspection findings. It counts ad hoc reports and their open issues separately. Headquarters can filter by store, and managers can review daily results.
 
 ## Developer docs
 

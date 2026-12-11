@@ -16,8 +16,10 @@ const columns = [
   { key: 'onTimeCount', label: '按时提交' },
   { key: 'lateCount', label: '迟交' },
   { key: 'pendingCount', label: '未到期' },
-  { key: 'issueCount', label: '异常' },
-  { key: 'openIssueCount', label: '当前未结' },
+  { key: 'issueCount', label: '检查异常' },
+  { key: 'openIssueCount', label: '检查异常未结' },
+  { key: 'adHocIssueCount', label: '随手报' },
+  { key: 'openAdHocIssueCount', label: '随手报未结' },
 ] as const
 
 const filters = computed(() => {
@@ -139,9 +141,14 @@ onUnmounted(() => activeRequest?.abort())
             <dd>{{ report.summary.pendingCount }}</dd>
           </div>
           <div class="surface metric">
-            <dt>异常</dt>
+            <dt>检查异常</dt>
             <dd>{{ report.summary.issueCount }}</dd>
             <small>当前未结 {{ report.summary.openIssueCount }}</small>
+          </div>
+          <div class="surface metric">
+            <dt>随手报</dt>
+            <dd>{{ report.summary.adHocIssueCount }}</dd>
+            <small>当前未结 {{ report.summary.openAdHocIssueCount }}</small>
           </div>
         </dl>
         <p class="hint">完成率按已提交和已到期未交的检查计算。</p>
@@ -207,7 +214,7 @@ onUnmounted(() => activeRequest?.abort())
 </template>
 
 <style scoped>
-.weekly-report { display: grid; gap: 18px; }
+.weekly-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .report-heading, .report-controls, .week-navigation, .recurring-list li {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
 }

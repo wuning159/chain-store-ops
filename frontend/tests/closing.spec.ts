@@ -104,7 +104,7 @@ test('同一张异常单完成交接、退回、补改、关单与总部追溯',
       issue = {
         id: 'issue-42', code: 'YC-0042', title: '后门门垫异常', storeId: store.id, storeName: store.name, businessDate,
         status: 'IN_PROGRESS', assignee: actor, reworkRequired: false, allowedActions: [],
-        inspection: { id: inspection.id, itemId: 'mat', itemTitle: '后门门垫固定' },
+        source: 'INSPECTION', area: null, inspection: { id: inspection.id, itemId: 'mat', itemTitle: '后门门垫固定' },
         found: { note: '门垫边缘翘起', attachmentId: 'photo-1', by: actor, at },
         handoverTargets: [{ id: 'early', name: '早班' }], handover: null, attempts: [],
         timeline: [{ type: 'CREATED', by: actor, at, note: null }],
@@ -273,7 +273,7 @@ test('店长转派未结异常后可以回看原交接', async ({ page }) => {
   let issue: IssueDetail = {
     id: 'awaiting', code: 'YC-0051', title: '后门未锁', storeId: store.id, storeName: store.name, businessDate,
     status: 'AWAITING_ACCEPTANCE', assignee: accounts.night, reworkRequired: false, allowedActions: ['REASSIGN'],
-    inspection: { id: 'check-1', itemId: 'door', itemTitle: '检查后门' },
+    source: 'INSPECTION', area: null, inspection: { id: 'check-1', itemId: 'door', itemTitle: '检查后门' },
     found: { note: '后门门锁松动', attachmentId: null, by: accounts.night, at },
     handover: {
       id: 'handover-1', targetShiftId: 'morning', targetShiftName: '早班', done: '已通知店长', next: '联系维修',

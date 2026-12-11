@@ -251,7 +251,7 @@ onMounted(load)
             <dt>当前负责人</dt>
             <dd>{{ issue.assignee?.displayName ?? '—' }}</dd>
           </div>
-          <div>
+          <div v-if="issue.inspection">
             <dt>来源检查项</dt>
             <dd>
               <RouterLink :to="'/inspections/' + encodeURIComponent(issue.inspection.id)">
@@ -259,6 +259,10 @@ onMounted(load)
               </RouterLink>
             </dd>
           </div>
+          <template v-else-if="issue.source === 'AD_HOC'">
+            <div><dt>来源</dt><dd>随手报</dd></div>
+            <div><dt>发现区域</dt><dd>{{ issue.area }}</dd></div>
+          </template>
           <div v-if="issue.dueAt">
             <dt>处理截止</dt>
             <dd>

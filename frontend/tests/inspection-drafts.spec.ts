@@ -25,7 +25,7 @@ async function fixture(page: Page) {
   const issue: IssueDetail = {
     id: 'fix-1', code: 'YC-0042', title: '后门门垫异常', storeId: store.id, storeName: store.name, businessDate,
     status: 'IN_PROGRESS', assignee: night, allowedActions: ['SUBMIT_FIX'], reworkRequired: false,
-    inspection: { id: primary.id, itemId: 'mat', itemTitle: '后门门垫' },
+    source: 'INSPECTION', area: null, inspection: { id: primary.id, itemId: 'mat', itemTitle: '后门门垫' },
     found: { note: '边缘翘起', at, attachmentId: null, by: night }, handover: null, handoverTargets: [], attempts: [], timeline: [],
   }
   const uploads: { id: string; name: string; type: string; bytes: Buffer }[] = []

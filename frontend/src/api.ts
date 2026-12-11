@@ -93,6 +93,7 @@ export interface InspectionDetail extends InspectionSummary { items: InspectionI
 
 export interface IssueSummary {
   id: string
+  source: 'INSPECTION' | 'AD_HOC'
   code: string
   title: string
   storeId: string
@@ -122,7 +123,7 @@ export interface FollowUpStore {
   maxOverdueMinutes: number
 }
 
-export interface FollowUpIssue extends Pick<IssueSummary, 'id' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'assignee'> {
+export interface FollowUpIssue extends Pick<IssueSummary, 'id' | 'source' | 'code' | 'title' | 'storeId' | 'storeName' | 'businessDate' | 'assignee'> {
   storeZoneId: string
   status: OpenIssueStatus
   dueAt: string
@@ -146,6 +147,8 @@ export interface WeeklyStats {
   pendingCount: number
   issueCount: number
   openIssueCount: number
+  adHocIssueCount: number
+  openAdHocIssueCount: number
 }
 
 export interface WeeklyReport {
@@ -160,7 +163,7 @@ export interface WeeklyReport {
 }
 
 export type NotificationKind =
-  | 'HANDOVER_REQUESTED' | 'REVIEW_REQUESTED' | 'FIX_RETURNED' | 'ISSUE_CLOSED' | 'REASSIGNED' | 'ISSUE_OVERDUE'
+  | 'HANDOVER_REQUESTED' | 'REVIEW_REQUESTED' | 'FIX_RETURNED' | 'ISSUE_CLOSED' | 'REASSIGNED' | 'ISSUE_OVERDUE' | 'REPORT_ASSIGNED'
 
 export interface IssueNotification {
   id: string
@@ -207,8 +210,13 @@ export interface Handover {
 
 export interface ReassignmentTarget { accountId: string; displayName: string; shiftId: string; shiftName: string }
 
+export interface ReportTargets { storeId: string; targets: ReassignmentTarget[] }
+export interface IssueReport {
+  requestId: string; title: string; area: string; note: string; attachmentId: string | null; accountId: string; shiftId: string
+}
 export interface IssueDetail extends IssueSummary {
-  inspection: { id: string; itemId: string; itemTitle: string }
+  area: string | null
+  inspection: { id: string; itemId: string; itemTitle: string } | null
   found: { note: string; attachmentId: string | null; by: Actor; at: string }
   handover: Handover | null
   handoverTargets: { id: string; name: string }[]
@@ -241,7 +249,7 @@ const responses: Record<number, string> = {
 }
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly hasResponseMessage = false) {
     super(message)
   }
 }
@@ -258,7 +266,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     if (response.status === 401 && !options.signal?.aborted) window.dispatchEvent(new Event('session-expired'))
     const body = await response.json().catch(() => null)
     const message = response.status < 500 && typeof body?.message === 'string' && body.message.trim()
-    throw new ApiError(response.status, message || responses[response.status] || '服务暂时不可用，请稍后重试。')
+    throw new ApiError(response.status, message || responses[response.status] || '服务暂时不可用，请稍后重试。', !!message)
   }
   if (response.status === 204) return undefined as T
   return response.json()
@@ -278,14 +286,14 @@ async function confirmAccount(expectedAccountId: string) {
   const current = await request<Account>('/session', { cache: 'no-store' })
   if (current.id !== expectedAccountId) {
     window.dispatchEvent(new Event('session-expired'))
-    throw new ApiError(401, '登录账号已变化，请重新打开检查。')
+    throw new ApiError(401, '登录账号已变化，请重新打开页面。')
   }
 }
 
 async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: BodyInit | object,
-  expectedAccountId?: string): Promise<T> {
+  expectedAccountId?: string, onSend?: () => void): Promise<T> {
   const token = csrf ?? await renewCsrf()
-  // 先取得当前会话的令牌，再确认打开草稿的账号，避免换号后的旧页面用新令牌提交。
+  // 先取得当前会话的令牌，再确认填写表单的账号，避免换号后的旧页面用新令牌提交。
   if (expectedAccountId !== undefined) await confirmAccount(expectedAccountId)
   const headers = new Headers({ [token.headerName]: token.token })
   let payload: BodyInit | undefined
@@ -296,6 +304,7 @@ async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: 
     payload = JSON.stringify(body)
   }
   try {
+    onSend?.()
     return await request<T>(path, { method, headers, body: payload })
   } catch (error) {
     if (error instanceof ApiError && error.status === 403 && csrf === token) csrf = undefined
@@ -373,6 +382,9 @@ export const api = {
     return write<Attachment>('/attachments', 'POST', body, accountId)
   },
   issue: (id: string) => request<IssueDetail>(issuePath(id)),
+  reportTargets: (signal: AbortSignal) => request<ReportTargets>('/issues/report-targets', { signal }),
+  reportIssue: (body: IssueReport, accountId: string, onSend: () => void) =>
+    write<IssueDetail>('/issues/reports', 'POST', body, accountId, onSend),
   handover: (id: string, body: { targetShiftId: string; done: string; next: string }) =>
     write<IssueDetail>(`${issuePath(id)}/handovers`, 'POST', body),
   accept: (id: string, handoverId: string) =>

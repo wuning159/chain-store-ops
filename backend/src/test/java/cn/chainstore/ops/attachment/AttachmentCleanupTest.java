@@ -93,6 +93,7 @@ class AttachmentCleanupTest {
     void removeFixtures() {
         jdbc.update("DELETE FROM issue_attempts WHERE id = 'cleanup-attempt'");
         jdbc.update("DELETE FROM issues WHERE id = 'cleanup-issue'");
+        jdbc.update("DELETE FROM issue_reports WHERE id = 'cleanup-report'");
         jdbc.update("DELETE FROM inspection_items WHERE id = 'cleanup-inspection-item'");
         jdbc.update("DELETE FROM inspections WHERE id = 'cleanup-inspection'");
         jdbc.update("DELETE FROM attachments WHERE id LIKE 'cleanup-%'");
@@ -106,9 +107,9 @@ class AttachmentCleanupTest {
     @Test
     void cleansStrictlyExpiredOrphansAndKeepsAllBusinessEvidence() {
         assertThat(jdbc.queryForObject("SHOW server_version_num", Integer.class)).isBetween(180000, 189999);
-        assertThat(jdbc.queryForObject("""
-                SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1
-                """, String.class)).isEqualTo("10");
+        assertThat(jdbc.queryForList("""
+                SELECT version FROM flyway_schema_history WHERE success AND version IN ('10', '11') ORDER BY installed_rank
+                """, String.class)).containsExactly("10", "11");
         assertThat(context.getBeansOfType(TaskScheduler.class)).containsKeys("taskScheduler", "attachmentCleanupScheduler");
 
         String expired = photo("expired", EXPIRED);
@@ -118,7 +119,8 @@ class AttachmentCleanupTest {
         claim(claimed);
         String inspectionPhoto = photo("inspection-photo", EXPIRED);
         String attemptPhoto = photo("attempt-photo", EXPIRED);
-        referenceInBusinessRecords(inspectionPhoto, attemptPhoto);
+        String reportPhoto = photo("report-photo", EXPIRED);
+        referenceInBusinessRecords(inspectionPhoto, attemptPhoto, reportPhoto);
         String foreignKey = "cleanup-outside-prefix";
         insertPhoto(foreignKey, "exports/" + foreignKey, EXPIRED);
 
@@ -126,7 +128,8 @@ class AttachmentCleanupTest {
 
         verify(storage).deleteOrphan(objectKey(expired));
         verify(storage, times(1)).deleteOrphan(anyString());
-        assertThat(remainingPhotos()).containsExactlyInAnyOrder(cutoff, fresh, claimed, inspectionPhoto, attemptPhoto, foreignKey);
+        assertThat(remainingPhotos()).containsExactlyInAnyOrder(cutoff, fresh, claimed, inspectionPhoto, attemptPhoto,
+            reportPhoto, foreignKey);
         assertThat(attachments.requireReadable(OWNER, claimed).claimedAt()).isNotNull();
         assertThat(attachments.requireReadable(OWNER, cutoff).claimedAt()).isNull();
     }
@@ -297,7 +300,7 @@ class AttachmentCleanupTest {
                 """, id, STORE_ID, OWNER.id(), key, offset(createdAt));
     }
 
-    private void referenceInBusinessRecords(String inspectionPhoto, String attemptPhoto) {
+    private void referenceInBusinessRecords(String inspectionPhoto, String attemptPhoto, String reportPhoto) {
         // 模拟历史导入保留业务引用、却未写入 claimed_at 的记录。
         jdbc.update("""
                 INSERT INTO inspections (id, plan_id, store_id, shift_id, business_date, title, shift_name,
@@ -318,6 +321,11 @@ class AttachmentCleanupTest {
                 INSERT INTO issue_attempts (id, issue_id, store_id, sequence, note, attachment_id, submitted_by, submitted_at)
                 VALUES ('cleanup-attempt', 'cleanup-issue', ?, 1, '固定门垫', ?, ?, ?)
                 """, STORE_ID, attemptPhoto, OWNER.id(), offset(NOW));
+        jdbc.update("""
+                INSERT INTO issue_reports (id, store_id, reported_by, request_id, business_date, reported_at,
+                    title, area, note, attachment_id, initial_account_id, initial_shift_id)
+                VALUES ('cleanup-report', ?, ?, ?, DATE '2000-01-01', ?, '渗水', '前厅', '地面积水', ?, ?, ?)
+                """, STORE_ID, OWNER.id(), UUID.randomUUID(), offset(NOW), reportPhoto, OWNER.id(), NIGHT_SHIFT_ID);
     }
 
     private List<String> remainingPhotos() {

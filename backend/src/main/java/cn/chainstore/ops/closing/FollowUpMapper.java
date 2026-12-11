@@ -1,6 +1,7 @@
 package cn.chainstore.ops.closing;
 
 import cn.chainstore.ops.closing.ClosingApi.IssueStatus;
+import cn.chainstore.ops.closing.ClosingApi.IssueSource;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.LocalDate;
@@ -32,12 +33,10 @@ interface FollowUpMapper {
 
     @Select("""
         <script>
-        SELECT u.id, u.code, x.title, u.store_id, s.name AS store_name, s.zone_id AS store_zone_id,
-               i.business_date, u.status, a.id AS assignee_id, a.display_name AS assignee_name, u.due_at
-        FROM issues u
+        SELECT u.id, u.code, u.source, u.title, u.store_id, s.name AS store_name, s.zone_id AS store_zone_id,
+               u.business_date, u.status, a.id AS assignee_id, a.display_name AS assignee_name, u.due_at
+        FROM issues_with_origin u
         JOIN stores s ON s.id = u.store_id
-        JOIN inspection_items x ON x.id = u.item_id AND x.store_id = u.store_id
-        JOIN inspections i ON i.id = x.inspection_id AND i.store_id = u.store_id
         JOIN accounts a ON a.id = u.assignee_id
         WHERE s.organization_id = #{organizationId} AND u.status != 'CLOSED'
         <if test="storeId != null">AND u.store_id = #{storeId}</if>
@@ -53,7 +52,7 @@ interface FollowUpMapper {
     record StoreRow(String storeId, String storeName, String storeZoneId, long openCount, long overdueCount,
                     long awaitingAcceptance, long inProgress, long awaitingReview, OffsetDateTime earliestDueAt) {}
 
-    record IssueRow(String id, String code, String title, String storeId, String storeName, String storeZoneId,
+    record IssueRow(String id, String code, IssueSource source, String title, String storeId, String storeName, String storeZoneId,
                     LocalDate businessDate, IssueStatus status, String assigneeId, String assigneeName,
                     OffsetDateTime dueAt) {}
 }

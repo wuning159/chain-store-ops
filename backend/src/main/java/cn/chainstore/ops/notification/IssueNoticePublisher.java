@@ -43,6 +43,10 @@ public class IssueNoticePublisher {
         mapper.notifyStaff(issueId, storeId, assigneeId, REASSIGNED, UUID.randomUUID().toString(), at);
     }
 
+    public void reportAssigned(String issueId, String storeId, String assigneeId, OffsetDateTime at) {
+        mapper.notifyStaff(issueId, storeId, assigneeId, REPORT_ASSIGNED, issueId, at);
+    }
+
     @Scheduled(initialDelayString = OVERDUE_SWEEP_INTERVAL, fixedDelayString = OVERDUE_SWEEP_INTERVAL)
     @Transactional
     public int sweepOverdue() {

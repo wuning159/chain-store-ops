@@ -46,6 +46,17 @@ class ClosingController {
         return service.issue(actor, id);
     }
 
+    @GetMapping("/issues/report-targets")
+    ReportTargets reportTargets(@AuthenticationPrincipal(expression = "account") Account actor) {
+        return service.reportTargets(actor);
+    }
+
+    @PostMapping("/issues/reports")
+    IssueDetail report(@AuthenticationPrincipal(expression = "account") Account actor,
+                       @Valid @RequestBody ReportRequest request) {
+        return service.report(actor, request);
+    }
+
     @PostMapping("/issues/{id}/handovers")
     IssueDetail requestHandover(@AuthenticationPrincipal(expression = "account") Account actor, @PathVariable String id,
                                 @Valid @RequestBody HandoverRequest request) {

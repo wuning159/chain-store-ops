@@ -8,6 +8,8 @@
 
 升级到 V10 前先停止全部旧后端，并备份数据库和照片。未绑定照片默认保留 24 小时，使用 `CHAINSTORE_ATTACHMENT_RETENTION_HOURS` 调整保留时长，或通过 `CHAINSTORE_ATTACHMENT_CLEANUP_ENABLED=false` 暂停扫描。
 
+从 V10 升级到 V11 时，备份后停止旧后端，让新版执行 Flyway 迁移，并同步发布新版前端。随手报单的 `inspection` 字段为空，旧前端打开这种单据会报错。升级后请刷新已打开的工作台，再开始上报。
+
 ## 初始化管理员
 
 使用正式数据库首次启动时，配置 `CHAINSTORE_BOOTSTRAP_USERNAME` 与 `CHAINSTORE_BOOTSTRAP_PASSWORD` 创建初始管理员。可通过 `CHAINSTORE_BOOTSTRAP_ORGANIZATION` 指定组织名称。临时密码至少 10 个字符，UTF-8 长度不超过 72 字节。首次登录后修改临时密码，再从「门店与账号」添加门店与成员。初始化完成后可从部署配置移除这两个初始化变量。
@@ -86,4 +88,4 @@ $env:CHAINSTORE_TEST_DB_PASSWORD = Read-Host '测试 PostgreSQL 密码' -MaskInp
 
 用相同测试库环境执行 `./mvnw -Dtest=AttachmentCleanupTest test` 可独立验证未绑定照片清理。Windows 使用 `./mvnw.cmd '-Dtest=AttachmentCleanupTest' test`。真实 MinIO 复验步骤见 [Slice 2 验收标准](../docs/plans/02-orphan-attachments-and-contributing.md#验收标准)。
 
-本机用 PostgreSQL 18.7 执行了 `verify`，共 11 项测试通过。Windows 沙箱限制 Mockito 动态挂载时，可在 `MAVEN_OPTS` 中传入 Maven 本地缓存中的 `-javaagent:<mockito-core.jar 的绝对路径>`，再执行 `./mvnw.cmd '-DforkCount=0' verify`。
+配置测试库后执行 `./mvnw verify`（Windows 使用 `./mvnw.cmd verify`），在 Maven 汇总中核对通过、失败和跳过数。测试包括随手报的权限、重复请求、整改流转及周报口径。Windows 沙箱限制 Mockito 动态挂载时，可在 `MAVEN_OPTS` 中传入 Maven 本地缓存中的 `-javaagent:<mockito-core.jar 的绝对路径>`，再执行 `./mvnw.cmd '-DforkCount=0' verify`。

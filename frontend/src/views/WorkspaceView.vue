@@ -128,6 +128,7 @@ function changeDate(event: Event) {
           {{ account.displayName }}<template v-if="workspace"> · 营业日 {{ workspace.businessDate }}</template>
         </p>
       </div>
+      <RouterLink v-if="!isHq" class="btn primary" to="/issues/report">随手报异常</RouterLink>
       <div v-if="isHq || isManager" class="workspace-filters">
         <label class="workspace-filter">
           <span>营业日</span>
@@ -205,7 +206,7 @@ function changeDate(event: Event) {
                           <RouterLink class="record-title" :to="`/issues/${encodeURIComponent(issue.id)}`">
                             <span class="record-code">{{ issue.code }}</span> {{ issue.title }}
                           </RouterLink>
-                          <span class="muted">{{ issue.assignee?.displayName || '未分配' }} · 原营业日 {{ issue.businessDate }}</span>
+                          <span class="muted">{{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }} · {{ issue.assignee?.displayName || '未分配' }} · 原营业日 {{ issue.businessDate }}</span>
                         </div>
                         <span class="badge workspace-badge" :data-tone="issueTone(issue)">{{ issueStatus(issue) }}</span>
                       </li>
@@ -240,6 +241,7 @@ function changeDate(event: Event) {
               <h3>{{ issue.title }}</h3>
               <div class="muted mobile-meta">
                 <span v-if="!singleStoreName">{{ issue.storeName }}</span>
+                <span>{{ issue.source === 'AD_HOC' ? '随手报' : '计划检查' }}</span>
                 <span>负责人 {{ issue.assignee?.displayName || '未分配' }}</span>
                 <span>原营业日 {{ issue.businessDate }}</span>
               </div>
