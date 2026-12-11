@@ -98,6 +98,8 @@
 | `POST /api/attachments` | multipart 字段 `storeId` 和 `file`。返回 `{id, fileName, contentType, size}`。 |
 | `GET /api/attachments/{id}/content` | 返回鉴权后的文件内容。 |
 
+后台任务领取超过保留期的未绑定照片后，查看或在检查、整改中提交该附件 ID 均返回 `404`，调用方可重新上传。已经绑定到业务记录的照片沿用现有读取规则。
+
 ## 异常整改
 
 异常列表项 `IssueSummary`：

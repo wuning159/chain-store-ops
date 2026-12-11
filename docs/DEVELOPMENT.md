@@ -103,9 +103,17 @@ MyBatis-Plus 3.5.19 的发布 POM 以 Spring Boot 4.1.0 为依赖基线。初始
 
 MinIO 社区上游已归档，社区版按源码分发。Quay 上游镜像无法匿名拉取，Compose 固定使用来自同一上游源码的 `ghcr.io/golithus/minio:RELEASE.2025-10-15T17-29-55Z` 和 `ghcr.io/golithus/mc:RELEASE.2025-08-13T08-35-41Z`（AGPL-3.0），两者均锁定镜像摘要。服务端容器加入 BusyBox（GPL-2.0）的静态 HTTP 探针。也可通过覆盖文件接入已有存储。 [MinIO 社区发布说明](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) · [社区构建源码](https://github.com/golithus/minio-builds) · [BusyBox 许可证](https://busybox.net/license.html)
 
-后端校验文件大小、类型和上传人，通过 S3 客户端写入 MinIO。对象写入成功后登记附件，检查或整改提交时在 PostgreSQL 事务内验证附件归属并绑定本轮记录。待绑定附件可在过期后清理，已经提交的证据随单据保留。部署时分别备份 PostgreSQL 和 MinIO 数据。
+后端校验文件大小、类型和上传人，通过 S3 客户端写入 MinIO。对象写入成功后登记附件，检查或整改提交时在 PostgreSQL 事务内验证附件归属并绑定本轮记录。已经提交的证据随单据保留。部署时分别备份 PostgreSQL 和 MinIO 数据。
 
 S3 客户端和存储配置集中在附件模块。后续接入阿里云 OSS 时，在这个模块验证签名、上传和下载并增加所需配置或适配。检查、交接和复核继续引用附件 ID。
+
+### 未绑定照片清理
+
+系统每分钟扫描一次，单轮最多清理 50 张已登记、未绑定且超过保留期的照片。`CHAINSTORE_ATTACHMENT_RETENTION_HOURS` 默认是 24，允许 1 至 8760 小时。`CHAINSTORE_ATTACHMENT_CLEANUP_ENABLED=false` 可暂停清理。存储尚未配置时跳过扫描。
+
+清理先在数据库领取附件，再删对象，最后移除记录。被领取的照片无法继续预览或绑定，存储删除失败时保留记录并在 10 分钟后重试。店员遇到照片 `404` 时可以重新上传。检查项和整改轮次引用的照片随业务记录保存。清理按数据库记录逐个删除 `photos/` 下的对象，存储管理员自行管理未登记对象和版本历史。
+
+升级到 V10 前先停止全部旧后端并备份数据库与对象存储，再启动新版。详细边界和复验步骤见 [Slice 2 验收标准](./plans/02-orphan-attachments-and-contributing.md#验收标准)。
 
 ## Docker Compose 部署
 

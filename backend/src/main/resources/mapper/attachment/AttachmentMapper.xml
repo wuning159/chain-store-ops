@@ -9,12 +9,33 @@
     <select id="find" resultType="cn.chainstore.ops.attachment.Attachment">
         SELECT id, store_id, uploader_id, object_key, file_name, content_type, byte_size, claimed_at
         FROM attachments
-        WHERE id = #{id}
+        WHERE id = #{id} AND cleanup_retry_at IS NULL
     </select>
 
     <update id="claim">
         UPDATE attachments
         SET claimed_at = current_timestamp
-        WHERE id = #{id} AND store_id = #{storeId} AND uploader_id = #{uploaderId} AND claimed_at IS NULL
+        WHERE id = #{id} AND store_id = #{storeId} AND uploader_id = #{uploaderId}
+          AND claimed_at IS NULL AND cleanup_retry_at IS NULL
     </update>
+
+    <select id="reserveCleanup" resultType="cn.chainstore.ops.attachment.Attachment" affectData="true"
+            flushCache="true" useCache="false">
+        WITH candidate AS (
+            SELECT a.id FROM attachments a
+            WHERE a.claimed_at IS NULL AND a.object_key LIKE 'photos/%'
+              AND (a.cleanup_retry_at &lt;= #{now} OR (a.cleanup_retry_at IS NULL AND a.created_at &lt; #{cutoff}))
+              AND NOT EXISTS (SELECT 1 FROM inspection_items i WHERE i.attachment_id = a.id)
+              AND NOT EXISTS (SELECT 1 FROM issue_attempts r WHERE r.attachment_id = a.id)
+            ORDER BY COALESCE(a.cleanup_retry_at, a.created_at), a.id
+            LIMIT 1 FOR UPDATE OF a SKIP LOCKED
+        )
+        UPDATE attachments a SET cleanup_retry_at = #{retryAt}
+        FROM candidate WHERE a.id = candidate.id
+        RETURNING a.id, a.store_id, a.uploader_id, a.object_key, a.file_name, a.content_type, a.byte_size, a.claimed_at
+    </select>
+
+    <delete id="deleteCleaned">
+        DELETE FROM attachments WHERE id = #{id} AND claimed_at IS NULL AND cleanup_retry_at IS NOT NULL
+    </delete>
 </mapper>

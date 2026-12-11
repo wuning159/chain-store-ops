@@ -84,9 +84,21 @@ class AttachmentStorage {
     // 附件登记失败时尝试清理尚未绑定的上传对象。
     void deleteUnregistered(Attachment attachment) {
         try {
-            configuredClient().deleteObject(request -> request.bucket(bucket).key(attachment.objectKey()));
+            deleteOrphan(attachment.objectKey());
         } catch (SdkException failure) {
             LOG.warn("附件登记失败，未能清理对象 {}（{}）", attachment.objectKey(), failure.getClass().getSimpleName());
+        }
+    }
+
+    boolean isConfigured() {
+        return client != null;
+    }
+
+    void deleteOrphan(String objectKey) {
+        try {
+            configuredClient().deleteObject(request -> request.bucket(bucket).key(objectKey));
+        } catch (NoSuchKeyException alreadyRemoved) {
+            // 重试时对象可能已被上一次请求删除。
         }
     }
 

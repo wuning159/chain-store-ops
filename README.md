@@ -114,5 +114,6 @@ cd chain-store-ops
 
 欢迎参与巡班的开发、测试和文档维护。
 
-- 本地运行或对接 API 时遇到问题，请附上复现步骤、预期结果和实际表现。功能建议也可以在 Issue 中讨论。[提交 Issue](https://github.com/wuning159/chain-store-ops/issues)
-- 提交修复、测试或文档改动时，请在 PR 中说明改了什么、如何验证。[提交 Pull Request](https://github.com/wuning159/chain-store-ops/pulls)
+- 提交前可查阅环境准备、扩展位置和验证方式。 [贡献指南](./CONTRIBUTING.md)
+- 使用模板报告问题或建议功能。 [提交 Issue](https://github.com/wuning159/chain-store-ops/issues/new/choose)
+- 提交修复、测试或文档改动时，请在 PR 中说明改动和验证结果。 [提交 Pull Request](https://github.com/wuning159/chain-store-ops/pulls)
