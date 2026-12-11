@@ -131,6 +131,7 @@ test('同一张模板可发布开店计划，店员从当班待办提交开店�
     const reply = (json: object) => route.fulfill({ json })
     if (path === '/api/csrf') return reply(csrf)
     if (path === '/api/session') return reply(account)
+    if (path === '/api/notifications/unread-count') return reply({ unreadCount: 0 })
     if (path === '/api/planning') return reply(planning)
     if (path === '/api/workspace') {
       const released = planning.plans.length === 2
@@ -190,6 +191,7 @@ test('店员直接访问检查计划时只看到权限提示', async ({ page }) 
     const path = new URL(route.request().url()).pathname
     if (path === '/api/csrf') return route.fulfill({ json: csrf })
     if (path === '/api/session') return route.fulfill({ json: { ...hq, role: 'STAFF' } })
+    if (path === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     expect(path).toBe('/api/workspace')
     return route.fulfill({ json: workspace })
   })
@@ -229,6 +231,7 @@ test('总部为同一营业日发布多轮巡检，店员到点后可以填报',
     const requestPath = new URL(request.url()).pathname
     if (requestPath === '/api/csrf') return route.fulfill({ json: csrf })
     if (requestPath === '/api/session') return route.fulfill({ json: account })
+    if (requestPath === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     if (requestPath === '/api/planning') return route.fulfill({ json: planning })
     if (requestPath === '/api/workspace') {
       return route.fulfill({ json: { ...workspace, stores: [store], inspections: planning.plans.length ? [early, late] : [] } })

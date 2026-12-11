@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.chainstore.ops.identity.Store;
+import cn.chainstore.ops.notification.IssueNoticePublisher;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.nio.charset.StandardCharsets;
@@ -59,6 +60,7 @@ class ClosingWorkflowTest {
     private static final Instant NIGHT = Instant.parse("2026-06-10T15:55:00Z");
     private static final Instant MORNING = Instant.parse("2026-06-10T23:30:00Z");
     private static final String FOLLOW_UP_PATH = "/api/follow-up";
+    private static final String NOTIFICATIONS_PATH = "/api/notifications";
     private static final String WEEKLY_REPORT_PATH = "/api/reports/weekly";
 
     @Autowired MockMvc mvc;
@@ -66,6 +68,7 @@ class ClosingWorkflowTest {
     @Autowired PasswordEncoder passwords;
     @Autowired SqlSessionTemplate sqlSession;
     @Autowired ClosingGeneration generation;
+    @Autowired IssueNoticePublisher notices;
     @Autowired TestClock clock;
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -142,6 +145,7 @@ class ClosingWorkflowTest {
         var firstPhoto = attachment("night");
         var first = write(night, issue + "/attempts", fix(firstPhoto), 200);
         assertThat(first.path("status").asText()).isEqualTo("AWAITING_REVIEW");
+        verifyReviewNotice(hq, manager, night, outsider, issueId);
         var replacement = Map.of("accountId", "morning", "shiftId", "morning-shift", "note", "夜班员工调店");
         write(manager, issue + "/reassignments", replacement, 409);
         String firstReview = issue + "/attempts/" + first.path("attempts").get(0).path("id").asText() + "/review";
@@ -151,12 +155,17 @@ class ClosingWorkflowTest {
         assertThat(returned.path("assignee").path("id").asText()).isEqualTo("night");
         assertThat(returned.path("reworkRequired").asBoolean()).isTrue();
         assertDeadline(returned, deadline, false, 0);
+        assertSingleNotice(night, "FIX_RETURNED", issueId);
+        assertThat(noticesOf(morning, "FIX_RETURNED", issueId)).isEmpty();
 
         var pending = write(night, issue + "/handovers",
             Map.of("targetShiftId", "morning-shift", "done", "垫下清洁", "next", "更换防滑垫"), 200);
         assertThat(pending.path("assignee").path("id").asText()).isEqualTo("night");
         assertThat(pending.path("reworkRequired").asBoolean()).isTrue();
         assertDeadline(pending, deadline, false, 0);
+        assertSingleNotice(morning, "HANDOVER_REQUESTED", issueId);
+        assertSingleNotice(another, "HANDOVER_REQUESTED", issueId);
+        assertThat(noticesOf(night, "HANDOVER_REQUESTED", issueId)).isEmpty();
         var awaitingAcceptance = read(manager, FOLLOW_UP_PATH + "?status=AWAITING_ACCEPTANCE");
         assertThat(awaitingAcceptance.path("total").asLong()).isEqualTo(1);
         assertThat(awaitingAcceptance.path("issues").get(0).path("id").asText()).isEqualTo(issueId);
@@ -190,6 +199,9 @@ class ClosingWorkflowTest {
         assertThat(texts(taken.path("allowedActions"))).isEmpty();
         assertDeadline(taken, deadline, false, 0);
         verifyFollowUpAtDeadline(hq, manager, night, outsider, issue, deadline);
+        assertThat(noticesOf(manager, "ISSUE_OVERDUE", issueId)).hasSize(1);
+        assertThat(noticesOf(manager, "ISSUE_OVERDUE", otherIssueId)).hasSize(1);
+        assertThat(noticesOf(assignee, "ISSUE_OVERDUE", issueId)).isEmpty();
 
         var secondPhoto = attachment(assignee.username());
         var resent = write(assignee, issue + "/attempts", fix(secondPhoto), 200);
@@ -198,6 +210,8 @@ class ClosingWorkflowTest {
         assertThat(resent.path("attempts").get(0).path("attachmentId").asText()).isEqualTo(firstPhoto);
         assertThat(resent.path("attempts").get(0).path("review").path("decision").asText()).isEqualTo("RETURN");
         assertDeadline(resent, deadline, true, 1);
+        assertThat(noticesOf(manager, "REVIEW_REQUESTED", issueId)).hasSize(2);
+        assertThat(unreadNoticeCount(manager)).isEqualTo(3);
         var awaitingReview = read(hq, FOLLOW_UP_PATH + "?status=AWAITING_REVIEW&overdueOnly=true");
         assertThat(awaitingReview.path("total").asLong()).isEqualTo(1);
         assertThat(awaitingReview.path("issues").get(0).path("id").asText()).isEqualTo(issueId);
@@ -209,6 +223,12 @@ class ClosingWorkflowTest {
         var finalReview = issue + "/attempts/" + secondId + "/review";
         write(manager, finalReview, Map.of("decision", "APPROVE"), 200);
         write(manager, finalReview, Map.of("decision", "APPROVE"), 409);
+        assertSingleNotice(assignee, "ISSUE_CLOSED", issueId);
+        assertThat(noticesOf(night, "ISSUE_CLOSED", issueId)).isEmpty();
+        write(manager, NOTIFICATIONS_PATH + "/read-all", Map.of(), 204);
+        assertThat(unreadNoticeCount(manager)).isZero();
+        assertThat(read(manager, NOTIFICATIONS_PATH).path("total").asLong()).isEqualTo(4);
+        assertThat(unreadNoticeCount(assignee)).isPositive();
         var closed = read(hq, issue);
         assertThat(closed.path("businessDate").asText()).isEqualTo("2026-06-10");
         assertThat(closed.path("status").asText()).isEqualTo("CLOSED");
@@ -238,6 +258,8 @@ class ClosingWorkflowTest {
         var reassigned = write(manager, otherIssue + "/reassignments", replacement, 200);
         assertThat(reassigned.path("status").asText()).isEqualTo("IN_PROGRESS");
         assertThat(reassigned.path("assignee").path("id").asText()).isEqualTo("morning");
+        assertSingleNotice(morning, "REASSIGNED", otherIssueId);
+        assertThat(noticesOf(another, "REASSIGNED", otherIssueId)).isEmpty();
         assertDeadline(reassigned, deadline, true, 1);
         assertThat(reassigned.path("handover").path("cancelledAt").isTextual()).isTrue();
         assertThat(reassigned.path("handover").path("next").asText()).isEqualTo("把工具放回原位");
@@ -253,6 +275,57 @@ class ClosingWorkflowTest {
         verifyAdministration(hq, manager, night, issue, otherIssue);
         verifyPlanning(hq, manager);
         verifyWeeklyReport(hq);
+    }
+
+    private void verifyReviewNotice(Client hq, Client manager, Client staff, Client outsider, String issueId)
+        throws Exception {
+        var listing = read(manager, NOTIFICATIONS_PATH + "?unreadOnly=true&page=1");
+        assertThat(listing.path("items").size()).isEqualTo(1);
+        assertThat(listing.path("total").asLong()).isEqualTo(1);
+        assertThat(listing.path("unreadCount").asLong()).isEqualTo(1);
+        assertThat(listing.path("page").asInt()).isEqualTo(1);
+        assertThat(listing.path("pageSize").asInt()).isEqualTo(30);
+        var secondPage = read(manager, NOTIFICATIONS_PATH + "?page=2");
+        assertThat(secondPage.path("items").size()).isZero();
+        assertThat(secondPage.path("total").asLong()).isEqualTo(1);
+        var notice = listing.path("items").get(0);
+        assertThat(notice.path("kind").asText()).isEqualTo("REVIEW_REQUESTED");
+        assertThat(notice.path("issueId").asText()).isEqualTo(issueId);
+        assertThat(notice.path("issueCode").asText()).isEqualTo("YC-0042");
+        assertThat(notice.path("storeZoneId").asText()).isEqualTo("Asia/Shanghai");
+        assertThat(notice.path("readAt").isNull()).isTrue();
+        assertThat(notice.path("id").isTextual()).isTrue();
+
+        mvc.perform(get(NOTIFICATIONS_PATH).session(hq.session())).andExpect(status().isForbidden());
+        assertThat(unreadNoticeCount(staff)).isZero();
+        assertThat(unreadNoticeCount(outsider)).isZero();
+        String readPath = NOTIFICATIONS_PATH + "/" + notice.path("id").asText() + "/read";
+        write(staff, readPath, Map.of(), 404);
+        write(outsider, readPath, Map.of(), 404);
+        write(manager, readPath, Map.of(), 204);
+        var readAt = assertSingleNotice(manager, "REVIEW_REQUESTED", issueId).path("readAt").asText();
+        assertThat(readAt).isNotBlank();
+        clock.at.set(clock.instant().plusSeconds(1));
+        write(manager, readPath, Map.of(), 204);
+        assertThat(unreadNoticeCount(manager)).isZero();
+        assertThat(read(manager, NOTIFICATIONS_PATH + "?unreadOnly=true").path("items").size()).isZero();
+        assertThat(assertSingleNotice(manager, "REVIEW_REQUESTED", issueId).path("readAt").asText()).isEqualTo(readAt);
+    }
+
+    private JsonNode assertSingleNotice(Client client, String kind, String issueId) throws Exception {
+        var matches = noticesOf(client, kind, issueId);
+        assertThat(matches).hasSize(1);
+        return matches.getFirst();
+    }
+
+    private List<JsonNode> noticesOf(Client client, String kind, String issueId) throws Exception {
+        return read(client, NOTIFICATIONS_PATH).path("items").valueStream()
+            .filter(row -> kind.equals(row.path("kind").asText()) && issueId.equals(row.path("issueId").asText()))
+            .toList();
+    }
+
+    private long unreadNoticeCount(Client client) throws Exception {
+        return read(client, NOTIFICATIONS_PATH + "/unread-count").path("unreadCount").asLong();
     }
 
     private void verifyWeeklyReport(Client otherOrganizationHq) throws Exception {
@@ -418,11 +491,20 @@ class ClosingWorkflowTest {
         clock.at.set(deadline);
         assertDeadline(read(hq, issuePath), deadline, false, 0);
         assertThat(read(hq, FOLLOW_UP_PATH + "?overdueOnly=true").path("total").asLong()).isZero();
+        notices.sweepOverdue();
+        assertThat(read(manager, NOTIFICATIONS_PATH).path("items").valueStream()
+            .noneMatch(row -> "ISSUE_OVERDUE".equals(row.path("kind").asText()))).isTrue();
         clock.at.set(deadline.plusNanos(200));
         assertDeadline(read(hq, issuePath), deadline, false, 0);
         assertThat(read(hq, FOLLOW_UP_PATH + "?overdueOnly=true").path("total").asLong()).isZero();
 
+        clock.at.set(deadline.plusNanos(1_000));
+        notices.sweepOverdue();
+        var issueId = read(hq, issuePath).path("id").asText();
+        assertSingleNotice(manager, "ISSUE_OVERDUE", issueId);
         clock.at.set(deadline.plusSeconds(90));
+        notices.sweepOverdue();
+        notices.sweepOverdue();
         var queue = read(hq, FOLLOW_UP_PATH + "?overdueOnly=true");
         assertThat(queue.path("total").asLong()).isEqualTo(2);
         assertThat(queue.path("pageSize").asInt()).isEqualTo(30);
@@ -462,6 +544,8 @@ class ClosingWorkflowTest {
 
     private void verifyAdministration(Client administrator, Client manager, Client night, String closedIssue,
                                       String pendingIssue) throws Exception {
+        String pendingId = pendingIssue.substring(pendingIssue.lastIndexOf('/') + 1);
+        var previousNotice = assertSingleNotice(night, "HANDOVER_REQUESTED", pendingId);
         mvc.perform(get("/api/admin").session(manager.session())).andExpect(status().isForbidden());
         write(administrator, "/api/admin/stores",
             Map.of("name", "南街店", "zoneId", "Asia/Shanghai", "businessDayStart", "06:00"), 204);
@@ -489,6 +573,9 @@ class ClosingWorkflowTest {
         var transferred = login("night");
         assertThat(read(transferred, "/api/workspace").path("stores").valueStream()
             .map(store -> store.path("id").asText()).toList()).containsExactly(storeId);
+        assertThat(read(transferred, NOTIFICATIONS_PATH).path("total").asLong()).isZero();
+        assertThat(unreadNoticeCount(transferred)).isZero();
+        write(transferred, NOTIFICATIONS_PATH + "/" + previousNotice.path("id").asText() + "/read", Map.of(), 404);
         mvc.perform(get(closedIssue).session(transferred.session())).andExpect(status().isNotFound());
         assertThat(read(manager, closedIssue).path("found").path("by").path("id").asText()).isEqualTo("night");
 
@@ -580,7 +667,7 @@ class ClosingWorkflowTest {
         assertThat(firstDetail.path("items").get(0).path("title").asText()).isEqualTo("清洁操作台");
         write(staff, firstCheckPath + "/submit", Map.of("items", List.of(Map.of(
             "itemId", firstDetail.path("items").get(0).path("id").asText(), "result", "PASS"))), 200);
-        verifyOpeningCheck(hq, manager, staff, storeId, shiftId, templateId);
+        String closedOpeningIssueId = verifyOpeningCheck(hq, manager, staff, storeId, shiftId, templateId);
 
         var secondItem = Map.of("title", "清洁并拍照确认操作台", "area", "备餐区", "createsIssue", true,
             "requiresPhotoOnFailure", true);
@@ -628,6 +715,8 @@ class ClosingWorkflowTest {
         assertThat(read(staff, "/api/workspace?businessDate=2026-06-14").path("inspections").size()).isZero();
         onlyInspection(staff, "2026-06-13");
         verifyRoutineChecks(hq, staff, storeId, shiftId, templateId);
+        notices.sweepOverdue();
+        assertThat(noticesOf(login("south-manager"), "ISSUE_OVERDUE", closedOpeningIssueId)).isEmpty();
     }
 
     private JsonNode onlyInspection(Client staff, String date) throws Exception {
@@ -636,7 +725,7 @@ class ClosingWorkflowTest {
         return inspections.get(0);
     }
 
-    private void verifyOpeningCheck(Client hq, Client otherStoreManager, Client staff,
+    private String verifyOpeningCheck(Client hq, Client otherStoreManager, Client staff,
                                     String storeId, String shiftId, String templateId) throws Exception {
         String date = "2026-06-11";
         var openingPlan = Map.of("storeId", storeId, "shiftId", shiftId, "templateId", templateId,
@@ -684,6 +773,7 @@ class ClosingWorkflowTest {
             .filter(row -> storeId.equals(row.path("storeId").asText()) && "OPENING".equals(row.path("inspectionType").asText()))
             .findFirst().orElseThrow().path("id").asText();
         write(hq, "/api/planning/plans/" + planId + "/stop", Map.of(), 204);
+        return issueId;
     }
 
     private void verifyRoutineChecks(Client hq, Client staff, String storeId, String shiftId, String templateId)

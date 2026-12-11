@@ -45,6 +45,19 @@
 
 本店店长通过 `POST /api/issues/{id}/follow-ups` 提交 `{note}`。在开放的异常单中，`allowedActions` 包含 `FOLLOW_UP`。成功返回最新异常详情，时间线新增 `FOLLOW_UP_NOTED`，保留原负责人、状态和截止时间。异常已关闭时返回 `409`。
 
+## 站内消息
+
+店员和店长可读取自己的站内消息，范围限当前门店。消息类型为 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_CLOSED`、`REASSIGNED` 或 `ISSUE_OVERDUE`。
+
+| 接口 | 请求和响应 |
+| --- | --- |
+| `GET /api/notifications` | 可选 `unreadOnly`（默认 `false`）、`page`（从 1 开始）。返回 `{items,unreadCount,total,page,pageSize}`，每页 30 条 |
+| `GET /api/notifications/unread-count` | 返回当前接收人的 `{unreadCount}` |
+| `POST /api/notifications/{id}/read` | 将当前可见的一条消息标记为已读，重复调用保留首次已读时间，返回 `204` |
+| `POST /api/notifications/read-all` | 将当前门店的个人未读消息全部标记为已读，返回 `204` |
+
+`items` 每项为 `{id,kind,issueId,issueCode,issueTitle,storeName,storeZoneId,createdAt,readAt}`。`id` 是字符串。未读数包含当前门店所有未读消息，列表筛选和分页只影响 `items` 与 `total`。
+
 ## 门店周报
 
 总部和店长通过 `GET /api/reports/weekly` 查看周报。可选参数为 `weekStart`（周内任意 `YYYY-MM-DD` 日期）和 `storeId`。后端将日期对齐该周周一。省略日期时使用所选门店的当前营业周，总部未选择门店时使用第一家可见门店的营业周。结果中的 `weekEnd` 为周日。

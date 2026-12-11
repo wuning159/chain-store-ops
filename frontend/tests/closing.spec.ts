@@ -79,6 +79,7 @@ test('同一张异常单完成交接、退回、补改、关单与总部追溯',
     inspection.allowedActions = canSubmit ? ['SUBMIT'] : []
 
     if (path === '/session') return reply(accounts[user])
+    if (path === '/notifications/unread-count') return reply({ unreadCount: 0 })
     if (path === '/workspace') {
       const date = url.searchParams.get('businessDate') ?? businessDate
       const currentIssue = issueForUser()
@@ -245,6 +246,7 @@ test('会话过期后立即登录会等待当前 CSRF 刷新', async ({ page }) 
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/session') return route.fulfill({ json: accounts.night })
+    if (path === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     if (path === '/api/workspace') return route.fulfill({ json: { businessDate, stores: [], inspections: [], issues: [] } })
     if (expireOnRead) {
       expireOnRead = false
@@ -286,6 +288,7 @@ test('店长转派未结异常后可以回看原交接', async ({ page }) => {
     const path = new URL(request.url()).pathname
     if (path === '/api/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'test-csrf' } })
     if (path === '/api/session') return route.fulfill({ json: accounts.manager })
+    if (path === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     if (path === '/api/workspace') return route.fulfill({ json: { businessDate, stores: [store], inspections: [], issues: [issue] } })
     if (path === '/api/issues/awaiting/reassignments') {
       expect(request.headers()['x-csrf-token']).toBe('test-csrf')

@@ -30,8 +30,8 @@ The current workflow covers restaurant opening checks, in-service inspections, a
 | Workspace | What you can do |
 | --- | --- |
 | **Headquarters** | Publish check plans, track overdue issues, and compare stores by missed checks, late submissions, and recurring issues. Authorized administrators can set up stores, shifts, and accounts. |
-| **Store manager** | Review fixes, reassign issues, or add follow-up notes. See daily check results for your store in the weekly report. |
-| **Store staff** | Complete opening, in-service, and closing checks. Photograph a finding and fix it during the shift or hand it over with notes for the next shift. |
+| **Store manager** | Review fixes, reassign issues, or add follow-up notes. Receive review and overdue reminders. See daily check results in the weekly report. |
+| **Store staff** | Complete opening, in-service, and closing checks. Receive handovers, reassignments, and review results in the inbox. |
 
 ## Try with Docker Compose
 
@@ -100,6 +100,8 @@ Headquarters can look up the closing check by its original business date even wh
 ![Headquarters dashboard showing the submitted closing check and the closed issue](./docs/images/hq-workspace.png)
 
 **Issue follow-up (异常跟进)** shows each store's open and overdue issues across business dates. The default deadline is 24 hours after an issue is created and carries through handovers and reassignments.
+
+The **inbox (消息)** sends handover, review, rework, and overdue reminders to the relevant staff or managers with links to the original issue.
 
 **Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring issues. Headquarters can filter by store, and managers can review their store's daily results.
 

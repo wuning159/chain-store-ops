@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, messageFor, type Account, type Workspace } from './api'
 
@@ -17,6 +17,12 @@ const workspace = ref<Workspace | null>(null)
 const workspaceLoading = ref(false)
 const workspaceError = ref('')
 let workspaceRequest: AbortController | undefined
+let unreadRequest: AbortController | undefined
+let unreadTimer: number | undefined
+const unreadCount = ref(0)
+const canReadNotifications = computed(() => account.value && account.value.role !== 'HQ' && !account.value.mustChangePassword)
+const UNREAD_REFRESH_MS = 60_000
+const MAX_UNREAD_BADGE = 99
 
 const roleNames = { HQ: '总部', MANAGER: '店长', STAFF: '店员' }
 const editingPassword = ref(false)
@@ -47,6 +53,37 @@ function sessionExpired() {
   authError.value = '登录已过期，请重新登录。'
   void api.csrf().catch(() => {})
 }
+
+async function refreshUnread() {
+  if (!canReadNotifications.value) return
+  unreadRequest?.abort()
+  const request = new AbortController()
+  unreadRequest = request
+  try {
+    const result = await api.notificationUnreadCount(request.signal)
+    if (!request.signal.aborted) unreadCount.value = result.unreadCount
+  } catch {
+    // 未读数暂不可用时，保留消息入口和先前显示的数字。
+  } finally {
+    if (unreadRequest === request) unreadRequest = undefined
+  }
+}
+
+function refreshVisibleUnread() {
+  if (document.visibilityState === 'visible') void refreshUnread()
+}
+
+function showUnread(count: number) {
+  if (!canReadNotifications.value) return
+  unreadRequest?.abort()
+  unreadCount.value = count
+}
+
+watch(account, () => {
+  unreadRequest?.abort()
+  unreadCount.value = 0
+  void refreshUnread()
+}, { flush: 'sync' })
 
 async function refreshWorkspace(background = false) {
   if (!account.value || account.value.mustChangePassword) return
@@ -162,11 +199,16 @@ async function logout() {
 
 onMounted(() => {
   window.addEventListener('session-expired', sessionExpired)
+  document.addEventListener('visibilitychange', refreshVisibleUnread)
+  unreadTimer = window.setInterval(refreshVisibleUnread, UNREAD_REFRESH_MS)
   void initialize()
 })
 
 onUnmounted(() => {
   workspaceRequest?.abort()
+  unreadRequest?.abort()
+  window.clearInterval(unreadTimer)
+  document.removeEventListener('visibilitychange', refreshVisibleUnread)
   window.removeEventListener('session-expired', sessionExpired)
 })
 </script>
@@ -187,6 +229,12 @@ onUnmounted(() => {
         <RouterLink v-if="account.role === 'HQ' && !account.mustChangePassword" class="btn bar-button" to="/planning">检查计划</RouterLink>
         <RouterLink v-if="account.role !== 'STAFF' && !account.mustChangePassword" class="btn bar-button" to="/follow-up">异常跟进</RouterLink>
         <RouterLink v-if="account.role !== 'STAFF' && !account.mustChangePassword" class="btn bar-button" to="/reports/weekly">门店周报</RouterLink>
+        <RouterLink v-if="canReadNotifications" class="btn bar-button" to="/notifications"
+          :aria-label="unreadCount ? `消息，未读 ${unreadCount} 条` : '消息'">
+          消息<span v-if="unreadCount" class="unread-badge" aria-hidden="true">
+            {{ unreadCount > MAX_UNREAD_BADGE ? `${MAX_UNREAD_BADGE}+` : unreadCount }}
+          </span>
+        </RouterLink>
         <RouterLink v-if="account.canManage && !account.mustChangePassword" class="btn bar-button" to="/admin">门店与账号</RouterLink>
         <button v-if="!account.mustChangePassword && !editingPassword" class="btn bar-button" type="button" :disabled="authBusy" @click="openPasswordForm">修改密码</button>
         <button class="btn bar-button" type="button" :disabled="authBusy" @click="logout">退出登录</button>
@@ -269,6 +317,10 @@ onUnmounted(() => {
         <component :is="Component" v-if="account.role !== 'STAFF'" :role="account.role" />
         <div v-else class="notice error" role="alert">总部和店长可以查看门店周报。</div>
       </template>
+      <template v-else-if="route.name === 'notifications'">
+        <component :is="Component" v-if="canReadNotifications" @unread-count="showUnread" @read="refreshUnread" />
+        <div v-else class="notice error" role="alert">店员和店长可以查看站内消息。</div>
+      </template>
       <component :is="Component" v-else :key="route.path" @changed="refreshWorkspace" />
     </RouterView>
   </main>
@@ -276,4 +328,13 @@ onUnmounted(() => {
 
 <style scoped>
 .account-bar { flex-wrap: wrap; justify-content: flex-end; }
+.unread-badge {
+  min-width: 19px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 </style>

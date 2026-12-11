@@ -159,6 +159,29 @@ export interface WeeklyReport {
   recurring: { title: string; area: string; occurrences: number; affectedStores: number; openCount: number; latestIssueId: string }[]
 }
 
+export type NotificationKind =
+  | 'HANDOVER_REQUESTED' | 'REVIEW_REQUESTED' | 'FIX_RETURNED' | 'ISSUE_CLOSED' | 'REASSIGNED' | 'ISSUE_OVERDUE'
+
+export interface IssueNotification {
+  id: string
+  kind: NotificationKind
+  issueId: string
+  issueCode: string
+  issueTitle: string
+  storeName: string
+  storeZoneId: string
+  createdAt: string
+  readAt: string | null
+}
+
+export interface NotificationPage {
+  items: IssueNotification[]
+  unreadCount: number
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface Attempt {
   id: string
   sequence: number
@@ -232,7 +255,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   headers.set('Accept', 'application/json')
   const response = await fetch(`/api${path}`, { ...options, headers, credentials: 'same-origin' })
   if (!response.ok) {
-    if (response.status === 401) window.dispatchEvent(new Event('session-expired'))
+    if (response.status === 401 && !options.signal?.aborted) window.dispatchEvent(new Event('session-expired'))
     const body = await response.json().catch(() => null)
     const message = response.status < 500 && typeof body?.message === 'string' && body.message.trim()
     throw new ApiError(response.status, message || responses[response.status] || '服务暂时不可用，请稍后重试。')
@@ -320,6 +343,14 @@ export const api = {
     if (filters.storeId) params.set('storeId', filters.storeId)
     return request<WeeklyReport>(params.size ? `/reports/weekly?${params}` : '/reports/weekly', { signal })
   },
+  notifications: (unreadOnly: boolean, page: number, signal: AbortSignal) =>
+    request<NotificationPage>(
+      `/notifications?${new URLSearchParams({ unreadOnly: String(unreadOnly), page: String(page) })}`, { signal },
+    ),
+  notificationUnreadCount: (signal: AbortSignal) =>
+    request<{ unreadCount: number }>('/notifications/unread-count', { signal }),
+  readNotification: (id: string) => write<void>(`/notifications/${encodeURIComponent(id)}/read`, 'POST'),
+  readAllNotifications: () => write<void>('/notifications/read-all', 'POST'),
   inspection: (id: string) => request<InspectionDetail>(inspectionPath(id)),
   submitInspection: (id: string, body: InspectionSubmission) =>
     write<InspectionDetail>(`${inspectionPath(id)}/submit`, 'POST', body),

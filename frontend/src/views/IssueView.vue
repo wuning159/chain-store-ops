@@ -13,6 +13,7 @@ const issueBack = computed(() => {
   const { from, ...query } = route.query
   if (from === 'follow-up') return { to: { name: 'follow-up', query }, label: '返回异常跟进' }
   if (from === 'weekly-report') return { to: { name: 'weekly-report', query }, label: '返回门店周报' }
+  if (from === 'notifications') return { to: { name: 'notifications', query }, label: '返回消息' }
   return { to: '/', label: '返回工作台' }
 })
 const issue = ref<IssueDetail>()

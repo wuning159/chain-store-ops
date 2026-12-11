@@ -10,6 +10,7 @@ import cn.chainstore.ops.identity.Account;
 import cn.chainstore.ops.identity.IdentityService;
 import cn.chainstore.ops.identity.Role;
 import cn.chainstore.ops.identity.Shift;
+import cn.chainstore.ops.notification.IssueNoticePublisher;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -32,10 +33,12 @@ class ClosingService {
     private final ClosingMapper mapper;
     private final IdentityService identity;
     private final AttachmentService attachments;
+    private final IssueNoticePublisher notices;
     private final Clock clock;
     private final int issueSlaHours;
 
-    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, Clock clock,
+    ClosingService(ClosingMapper mapper, IdentityService identity, AttachmentService attachments, IssueNoticePublisher notices,
+                   Clock clock,
                    @Value("${chainstore.issue.sla-hours}") int issueSlaHours) {
         if (issueSlaHours < MIN_ISSUE_SLA_HOURS || issueSlaHours > MAX_ISSUE_SLA_HOURS) {
             throw new IllegalArgumentException("异常处理时限须为 1 至 720 小时");
@@ -43,6 +46,7 @@ class ClosingService {
         this.mapper = mapper;
         this.identity = identity;
         this.attachments = attachments;
+        this.notices = notices;
         this.clock = clock;
         this.issueSlaHours = issueSlaHours;
     }
@@ -155,10 +159,12 @@ class ClosingService {
         var target = handoverTargets(actor, issue).stream().filter(shift -> shift.id().equals(request.targetShiftId()))
             .findFirst().orElseThrow(() -> badRequest("请选择有其他店员可接手的班次"));
         var at = now();
-        mapper.requestHandover(UUID.randomUUID().toString(), issue, request, actor.id(), at);
+        String handoverId = UUID.randomUUID().toString();
+        mapper.requestHandover(handoverId, issue, request, actor.id(), at);
         move(issue, IssueStatus.AWAITING_ACCEPTANCE, issue.assigneeId(), issue.assigneeShiftId());
         String note = "交给" + target.name() + "。已处理：" + request.done() + "。下一步：" + request.next();
         mapper.addEvent(id, EventType.HANDOVER_REQUESTED, actor.id(), at, note);
+        notices.handoverRequested(id, issue.storeId(), target.id(), actor.id(), handoverId, at);
         return issueDetail(actor, requireIssue(actor, id));
     }
 
@@ -206,6 +212,7 @@ class ClosingService {
         String note = "%s 转派给 %s（%s）。原因：%s"
             .formatted(issue.assigneeName(), target.displayName(), target.shiftName(), request.note());
         mapper.addEvent(id, EventType.REASSIGNED, actor.id(), at, note);
+        notices.reassigned(id, issue.storeId(), target.accountId(), at);
         return issueDetail(actor, requireIssue(actor, id));
     }
 
@@ -228,10 +235,12 @@ class ClosingService {
         requireOwner(actor, issue);
         attachments.claim(request.attachmentId(), actor, issue.storeId());
         var at = now();
-        mapper.submitAttempt(UUID.randomUUID().toString(), issue, issue.latestSequence() + 1, request, actor.id(), at);
+        String attemptId = UUID.randomUUID().toString();
+        mapper.submitAttempt(attemptId, issue, issue.latestSequence() + 1, request, actor.id(), at);
         move(issue, IssueStatus.AWAITING_REVIEW, issue.assigneeId(), issue.assigneeShiftId());
         var event = issue.latestDecision() == Decision.RETURN ? EventType.FIX_RESUBMITTED : EventType.FIX_SUBMITTED;
         mapper.addEvent(id, event, actor.id(), at, request.note());
+        notices.reviewRequested(id, issue.storeId(), attemptId, at);
         return issueDetail(actor, requireIssue(actor, id));
     }
 
@@ -256,6 +265,7 @@ class ClosingService {
         }
         move(issue, returned ? IssueStatus.IN_PROGRESS : IssueStatus.CLOSED, submitter, issue.assigneeShiftId());
         mapper.addEvent(id, returned ? EventType.RETURNED : EventType.CLOSED, actor.id(), at, request.reason());
+        notices.reviewed(id, issue.storeId(), submitter, attemptId, returned, at);
         return issueDetail(actor, requireIssue(actor, id));
     }
 

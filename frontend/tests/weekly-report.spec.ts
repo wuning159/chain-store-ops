@@ -40,6 +40,7 @@ async function mockReport(page: Page, role: Account['role'], response?: (url: UR
     switch (url.pathname) {
       case '/api/csrf': return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'fixture-csrf' } })
       case '/api/session': return route.fulfill({ json: accounts[role] })
+      case '/api/notifications/unread-count': return route.fulfill({ json: { unreadCount: 0 } })
       case '/api/workspace': return route.fulfill({ json: { businessDate, stores: [], inspections: [], issues: [] } })
       case '/api/reports/weekly':
         if (response) return route.fulfill({ json: response(url) })

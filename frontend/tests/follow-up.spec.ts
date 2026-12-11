@@ -88,6 +88,7 @@ test('本店店长在原单添加跟进备注并保留队列筛选', async ({ pa
     const url = new URL(request.url())
     if (url.pathname === '/api/csrf') return route.fulfill({ json: csrf })
     if (url.pathname === '/api/session') return route.fulfill({ json: accounts.MANAGER })
+    if (url.pathname === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     if (url.pathname === '/api/workspace') return route.fulfill({ json: workspace })
     if (url.pathname === '/api/follow-up') {
       expect(url.searchParams.has('storeId')).toBeFalsy()
@@ -127,6 +128,7 @@ test('店员直接打开异常跟进页会看到权限提示', async ({ page }) 
     const path = new URL(route.request().url()).pathname
     if (path === '/api/csrf') return route.fulfill({ json: csrf })
     if (path === '/api/session') return route.fulfill({ json: accounts.STAFF })
+    if (path === '/api/notifications/unread-count') return route.fulfill({ json: { unreadCount: 0 } })
     expect(path).toBe('/api/workspace')
     return route.fulfill({ json: workspace })
   })
