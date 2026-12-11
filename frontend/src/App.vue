@@ -321,6 +321,13 @@ onUnmounted(() => {
         <component :is="Component" v-if="canReadNotifications" @unread-count="showUnread" @read="refreshUnread" />
         <div v-else class="notice error" role="alert">店员和店长可以查看站内消息。</div>
       </template>
+      <component
+        :is="Component"
+        v-else-if="route.name === 'inspection'"
+        :key="JSON.stringify([account.id, route.path])"
+        :account-id="account.id"
+        @changed="refreshWorkspace"
+      />
       <component :is="Component" v-else :key="route.path" @changed="refreshWorkspace" />
     </RouterView>
   </main>

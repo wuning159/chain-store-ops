@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, messageFor, type InspectionDetail } from '../api'
 import EvidencePhoto from '../components/EvidencePhoto.vue'
 import EvidenceUpload from '../components/EvidenceUpload.vue'
+import { clearInspectionDraft, inspectionDraftKey, readInspectionDraft, saveInspectionDraft, type InspectionDraftItem } from '../inspectionDraft'
 import { formatDateTime, INSPECTION_REFRESH_MS, inspectionStatus, inspectionTypeName, inspectionWindow } from '../presentation'
 
-type DraftItem = InspectionDetail['items'][number] & { uploading: boolean }
+type DraftItem = InspectionDetail['items'][number] & { localFile: File | null; uploading: boolean }
+type DraftStatus = 'empty' | 'saving' | 'saved' | 'error'
 
+const props = defineProps<{ accountId: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const route = useRoute()
 const id = String(route.params.id)
@@ -18,13 +21,34 @@ const submitting = ref(false)
 const triedSubmit = ref(false)
 const refreshError = ref('')
 const submitError = ref('')
+const online = ref(navigator.onLine)
+const draftStatus = ref<DraftStatus>('empty')
 const canSubmit = computed(() => inspection.value?.allowedActions.includes('SUBMIT') ?? false)
 const uploading = computed(() => draftItems.value.some((item) => item.uploading))
+let activeDraftKey: string | undefined
+let saveSequence = 0
+let disposed = false
 
-function showInspection(detail: InspectionDetail, keepDraft: boolean) {
-  const previous = new Map(
-    keepDraft && detail.allowedActions.includes('SUBMIT') ? draftItems.value.map((item) => [item.id, item]) : [],
-  )
+function draftSnapshot(): InspectionDraftItem[] {
+  return draftItems.value.map(({ id, result, note, attachmentId, localFile }) => ({
+    id, result, note: note ?? '', attachmentId, localFile,
+  }))
+}
+
+watch(draftSnapshot, (items) => {
+  const key = activeDraftKey
+  if (!key) return
+  const sequence = ++saveSequence
+  draftStatus.value = 'saving'
+  function finished(status: DraftStatus) {
+    if (!disposed && activeDraftKey === key && sequence === saveSequence) draftStatus.value = status
+  }
+  void saveInspectionDraft(key, items).then(() => finished('saved'), () => finished('error'))
+}, { flush: 'sync' })
+
+function showInspection(detail: InspectionDetail, drafts: InspectionDraftItem[] = []) {
+  activeDraftKey = undefined
+  const previous = new Map(drafts.map((item) => [item.id, item]))
   draftItems.value = detail.items.map((item) => {
     const draft = previous.get(item.id)
     return {
@@ -32,20 +56,52 @@ function showInspection(detail: InspectionDetail, keepDraft: boolean) {
       result: draft ? draft.result : item.result,
       note: (draft ? draft.note : item.note) ?? '',
       attachmentId: (draft ? draft.attachmentId : item.attachmentId) ?? null,
+      localFile: draft?.localFile ?? null,
       uploading: false,
     }
   })
   inspection.value = detail
 }
 
+async function restoreInspection(detail: InspectionDetail) {
+  const key = inspectionDraftKey(props.accountId, detail.storeId, detail.id)
+  let drafts: InspectionDraftItem[] | undefined
+  let status: DraftStatus = 'empty'
+  if (detail.allowedActions.includes('SUBMIT')) {
+    // 另一页切换账号会改变共享会话，重新确认身份后才读取本机草稿。
+    await api.confirmAccount(props.accountId)
+    if (disposed) return
+    if (activeDraftKey === key) {
+      drafts = draftSnapshot()
+      status = draftStatus.value
+    } else {
+      try {
+        drafts = await readInspectionDraft(key)
+        if (drafts?.length) status = 'saved'
+      } catch {
+        status = 'error'
+      }
+    }
+  }
+  if (disposed) return
+  showInspection(detail, drafts)
+  draftStatus.value = status
+  if (detail.allowedActions.includes('SUBMIT')) activeDraftKey = key
+  if (detail.status === 'SUBMITTED') void clearInspectionDraft(key).catch(() => {})
+}
+
 async function refresh() {
   reading.value = true
   refreshError.value = ''
   try {
-    showInspection(await api.inspection(id), canSubmit.value)
+    const detail = await api.inspection(id)
+    if (disposed) return
+    await restoreInspection(detail)
     submitError.value = ''
   } catch (error) {
+    if (disposed) return
     if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+      activeDraftKey = undefined
       inspection.value = undefined
       draftItems.value = []
     }
@@ -59,13 +115,14 @@ function checkItemError(item: DraftItem) {
   if (!item.result) return '请选择检查结果。'
   if (item.result === 'FAIL') {
     if (!item.note?.trim()) return '请填写异常情况说明。'
+    if (item.localFile && !item.attachmentId) return '请先上传已选照片。'
     if (item.requiresPhotoOnFailure && !item.attachmentId) return '请上传现场照片。'
   }
   return ''
 }
 
 async function submit() {
-  if (!canSubmit.value || reading.value || submitting.value || uploading.value) return
+  if (!canSubmit.value || !online.value || reading.value || submitting.value || uploading.value) return
   triedSubmit.value = true
   submitError.value = ''
   const items: Parameters<typeof api.submitInspection>[1]['items'] = []
@@ -83,27 +140,46 @@ async function submit() {
     })
   }
 
+  const submittedDraftKey = activeDraftKey
   submitting.value = true
   try {
-    showInspection(await api.submitInspection(id, { items }), false)
+    const detail = await api.submitInspection(id, { items }, props.accountId)
+    if (submittedDraftKey) await clearInspectionDraft(submittedDraftKey).catch(() => {})
+    if (disposed) return
+    showInspection(detail)
+    draftStatus.value = 'empty'
     triedSubmit.value = false
     emit('changed')
     await refresh()
   } catch (error) {
     submitError.value = messageFor(error)
+    if (error instanceof ApiError && error.status === 404 && items.some((item) => item.attachmentId)) {
+      submitError.value += ' 如照片已过期，请在对应检查项重新上传。'
+    }
   } finally {
     submitting.value = false
   }
 }
 
 let refreshTimer: number | undefined
+function updateOnline() {
+  online.value = navigator.onLine
+}
+
 onMounted(() => {
+  window.addEventListener('online', updateOnline)
+  window.addEventListener('offline', updateOnline)
   void refresh()
   refreshTimer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && !reading.value && inspection.value?.status === 'UPCOMING') void refresh()
   }, INSPECTION_REFRESH_MS)
 })
-onUnmounted(() => window.clearInterval(refreshTimer))
+onUnmounted(() => {
+  disposed = true
+  window.clearInterval(refreshTimer)
+  window.removeEventListener('online', updateOnline)
+  window.removeEventListener('offline', updateOnline)
+})
 </script>
 
 <template>
@@ -136,6 +212,11 @@ onUnmounted(() => window.clearInterval(refreshTimer))
           <strong>检查项目</strong>
           <span>已填 {{ draftItems.filter((item) => item.result).length }} / {{ draftItems.length }} 项</span>
         </div>
+        <p v-if="canSubmit && !online" class="notice" role="status">当前离线，已打开的检查仍可填写，联网后再上传和提交。</p>
+        <p v-if="canSubmit && draftStatus === 'error'" class="notice error" role="alert">草稿保存失败，请勿关闭此页面。</p>
+        <p v-else-if="canSubmit && draftStatus !== 'empty'" class="draft-status" role="status">
+          {{ draftStatus === 'saving' ? '正在保存草稿…' : '草稿已保存到此设备' }}
+        </p>
 
         <article
           v-for="(item, index) in draftItems"
@@ -187,7 +268,9 @@ onUnmounted(() => window.clearInterval(refreshTimer))
             </p>
             <EvidenceUpload
               v-model="item.attachmentId"
+              v-model:local-file="item.localFile"
               :store-id="inspection.storeId"
+              :account-id="accountId"
               :disabled="submitting || reading"
               @busy="item.uploading = $event"
             />
@@ -213,7 +296,7 @@ onUnmounted(() => window.clearInterval(refreshTimer))
             <p>{{ submitError }}</p>
             <button type="button" class="btn" :disabled="reading || submitting || uploading" @click="refresh">重新读取</button>
           </div>
-          <button type="submit" class="btn primary" :disabled="reading || submitting || uploading">
+          <button type="submit" class="btn primary" :disabled="!online || reading || submitting || uploading">
             {{ submitting ? '正在提交…' : uploading ? '等待照片上传…' : `提交${inspectionTypeName(inspection.inspectionType)}` }}
           </button>
         </div>
@@ -250,10 +333,13 @@ onUnmounted(() => window.clearInterval(refreshTimer))
 
 .inspection-time,
 .inspection-item-meta,
-.inspection-progress {
+.inspection-progress,
+.draft-status {
   color: var(--ink-secondary);
   font-size: 12px;
 }
+
+.draft-status { margin: 0; }
 
 .inspection-time {
   margin: 5px 0 0;

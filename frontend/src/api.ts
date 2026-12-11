@@ -274,8 +274,19 @@ function renewCsrf() {
   return csrfRefresh
 }
 
-async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: BodyInit | object): Promise<T> {
+async function confirmAccount(expectedAccountId: string) {
+  const current = await request<Account>('/session', { cache: 'no-store' })
+  if (current.id !== expectedAccountId) {
+    window.dispatchEvent(new Event('session-expired'))
+    throw new ApiError(401, '登录账号已变化，请重新打开检查。')
+  }
+}
+
+async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: BodyInit | object,
+  expectedAccountId?: string): Promise<T> {
   const token = csrf ?? await renewCsrf()
+  // 先取得当前会话的令牌，再确认打开草稿的账号，避免换号后的旧页面用新令牌提交。
+  if (expectedAccountId !== undefined) await confirmAccount(expectedAccountId)
   const headers = new Headers({ [token.headerName]: token.token })
   let payload: BodyInit | undefined
   if (body instanceof FormData || body instanceof URLSearchParams) {
@@ -302,6 +313,7 @@ export const attachmentUrl = (id: string) => `/api/attachments/${encodeURICompon
 export const api = {
   csrf: renewCsrf,
   session: () => request<Account>('/session'),
+  confirmAccount,
   login: (username: string, password: string) =>
     write<void>('/session', 'POST', new URLSearchParams({ username, password })),
   logout: () => write<void>('/session', 'DELETE'),
@@ -352,13 +364,13 @@ export const api = {
   readNotification: (id: string) => write<void>(`/notifications/${encodeURIComponent(id)}/read`, 'POST'),
   readAllNotifications: () => write<void>('/notifications/read-all', 'POST'),
   inspection: (id: string) => request<InspectionDetail>(inspectionPath(id)),
-  submitInspection: (id: string, body: InspectionSubmission) =>
-    write<InspectionDetail>(`${inspectionPath(id)}/submit`, 'POST', body),
-  upload: (storeId: string, file: File) => {
+  submitInspection: (id: string, body: InspectionSubmission, accountId: string) =>
+    write<InspectionDetail>(`${inspectionPath(id)}/submit`, 'POST', body, accountId),
+  upload: (storeId: string, file: File, accountId?: string) => {
     const body = new FormData()
     body.set('storeId', storeId)
     body.set('file', file)
-    return write<Attachment>('/attachments', 'POST', body)
+    return write<Attachment>('/attachments', 'POST', body, accountId)
   },
   issue: (id: string) => request<IssueDetail>(issuePath(id)),
   handover: (id: string, body: { targetShiftId: string; done: string; next: string }) =>

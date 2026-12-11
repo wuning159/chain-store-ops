@@ -15,6 +15,8 @@ npm run dev
 
 后端应先按[运行说明](../backend/README.md)启动，开启 `demo` 配置后可以使用 `hq`、`manager`、`night` 和 `morning` 登录。
 
+店员填写检查时可以看到本机草稿保存状态。断网时已打开的检查可以继续填写及选图。联网后可上传本机照片，刷新后的草稿恢复以当前账号和检查权限为准。客户端照片限制与验收见 [Slice 3](../docs/plans/03-inspection-drafts-and-photo-compression.md)。
+
 ~~~sh
 npm run build
 npm test
