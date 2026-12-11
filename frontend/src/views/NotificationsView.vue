@@ -19,6 +19,7 @@ const labels: Record<NotificationKind, string> = {
   REASSIGNED: '店长转派',
   REPORT_ASSIGNED: '随手报待处理',
   ISSUE_OVERDUE: '异常逾期',
+  ISSUE_ESCALATED: '超时升级',
 }
 const notices = ref<NotificationPage>()
 const loading = ref(false)
@@ -126,7 +127,10 @@ onUnmounted(() => activeRequest?.abort())
         <ul v-if="notices.items.length" class="inbox-list">
           <li v-for="notice in notices.items" :key="notice.id" class="inbox-item" :class="{ unread: !notice.readAt }">
             <div class="inbox-item-main">
-              <h2>{{ labels[notice.kind] }} · {{ notice.issueTitle }}</h2>
+              <h2>
+                <span v-if="notice.kind === 'ISSUE_ESCALATED'" class="escalation-icon" aria-hidden="true">↑</span>
+                {{ labels[notice.kind] }} · {{ notice.issueTitle }}
+              </h2>
               <p>
                 {{ notice.issueCode }} · {{ notice.storeName }} ·
                 <time :datetime="notice.createdAt">{{ formatDateTime(notice.createdAt, notice.storeZoneId) }}</time>
@@ -170,6 +174,7 @@ onUnmounted(() => activeRequest?.abort())
 .inbox-item.unread { background: var(--brand-soft); }
 .inbox-item-main { min-width: 0; }
 .inbox-item h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.escalation-icon { display: inline-block; width: 1.4em; margin-inline-end: 4px; border-radius: 50%; text-align: center; color: var(--status-danger-fg); background: var(--status-danger-bg); }
 .inbox-item p { margin: 4px 0 0; color: var(--ink-secondary); }
 .inbox-page { margin: 10px 0 0; justify-content: center; }
 .inbox .notice { margin: 0 0 8px; }

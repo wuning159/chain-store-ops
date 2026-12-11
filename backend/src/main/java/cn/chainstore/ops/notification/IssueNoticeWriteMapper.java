@@ -45,7 +45,7 @@ interface IssueNoticeWriteMapper {
         SELECT u.id, u.store_id, a.id, #{kind}, u.id, #{at}
         FROM issues u
         JOIN accounts a ON a.store_id = u.store_id AND a.role = 'MANAGER' AND a.enabled
-        WHERE u.status != 'CLOSED' AND u.due_at < #{at}
+        WHERE u.status != 'CLOSED' AND u.due_at < #{dueBefore}
           AND NOT EXISTS (
               SELECT 1 FROM issue_notifications n
               WHERE n.recipient_id = a.id AND n.kind = #{kind} AND n.source_id = u.id
@@ -54,5 +54,6 @@ interface IssueNoticeWriteMapper {
         FOR SHARE OF u
         ON CONFLICT (recipient_id, kind, source_id) DO NOTHING
         """)
-    int notifyOverdueManagers(@Param("kind") NoticeKind kind, @Param("at") OffsetDateTime at);
+    int notifyOverdueManagers(@Param("kind") NoticeKind kind, @Param("dueBefore") OffsetDateTime dueBefore,
+                              @Param("at") OffsetDateTime at);
 }

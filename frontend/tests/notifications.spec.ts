@@ -107,6 +107,20 @@ test('店长按页查看消息，标记最后一页后自动回到有消息的�
   await expect(page).toHaveURL(/\/notifications\?unreadOnly=true$/)
 })
 
+test('店长从超时升级消息查看异常原单', async ({ page }) => {
+  await mockInbox(page, { ...staff, id: 'manager', role: 'MANAGER' }, [{ ...first, kind: 'ISSUE_ESCALATED' }])
+  await page.goto('/notifications?unreadOnly=true')
+  const heading = page.getByRole('heading', { name: '超时升级 · 后门未锁' })
+  await expect(heading).toBeVisible()
+  const row = page.getByRole('listitem').filter({ has: heading })
+  await expect(row).toContainText(issue.code)
+  await row.getByRole('link', { name: '查看异常' }).click()
+  await expect(page).toHaveURL(/\/issues\/back-door\?/)
+  await expect(page.getByRole('heading', { name: issue.title, level: 1 })).toBeVisible()
+  await page.getByRole('link', { name: '返回消息' }).click()
+  await expect(page.getByText('暂无未读消息。')).toBeVisible()
+})
+
 test('总部直接打开消息页会看到权限提示且不读取站内消息', async ({ page }) => {
   const inboxRequests: string[] = []
   page.on('request', request => {

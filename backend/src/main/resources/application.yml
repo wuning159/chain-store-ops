@@ -29,6 +29,7 @@ management:
 chainstore:
   issue:
     sla-hours: ${CHAINSTORE_ISSUE_SLA_HOURS:24}
+    escalation-hours: ${CHAINSTORE_ISSUE_ESCALATION_HOURS:0}
   attachment:
     cleanup:
       enabled: ${CHAINSTORE_ATTACHMENT_CLEANUP_ENABLED:true}

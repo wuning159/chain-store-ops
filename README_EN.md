@@ -105,6 +105,8 @@ Headquarters can look up the closing check by its original business date even wh
 
 The **inbox (消息)** sends handover, review, rework, and overdue reminders to the relevant staff or managers with links to the original issue.
 
+Self-hosted deployments can enable overdue escalation and outbound notifications. When an issue remains open past its deadline and the escalation delay, store managers receive an inbox message. Headquarters can subscribe to escalations through a generic webhook, WeCom, an existing DingTalk group bot, or Feishu. [Configuration](./docs/DEVELOPMENT.md#配置外部通知与超时升级)
+
 Staff and managers can report a leaking fridge or other unplanned issue directly from the workspace. Staff take ownership under their shift. Managers can assign the issue to an employee at their store. Evidence, handovers, and each fix stay on the same issue.
 
 **Weekly store report (门店周报)** groups on-time, late, and missed checks by their original business date and lists recurring inspection findings. Checks skipped because of the schedule or an exemption are excluded from the completion-rate denominator. The report counts ad hoc reports and their open issues separately. Headquarters can filter by store, and managers can review daily results.

@@ -53,7 +53,7 @@
 
 ## 站内消息
 
-店员和店长可读取自己的站内消息，范围限当前门店。消息类型为 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_CLOSED`、`REASSIGNED`、`ISSUE_OVERDUE` 或 `REPORT_ASSIGNED`（店长上报后通知初始负责人）。
+店员和店长可读取自己的站内消息，范围限当前门店。消息类型为 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_CLOSED`、`REASSIGNED`、`ISSUE_OVERDUE`、`REPORT_ASSIGNED`（店长上报后通知初始负责人）或 `ISSUE_ESCALATED`（未结异常超过原截止时间和配置的升级延时，仅发给本店启用的店长）。
 
 | 接口 | 请求和响应 |
 | --- | --- |
@@ -63,6 +63,22 @@
 | `POST /api/notifications/read-all` | 将当前门店的个人未读消息全部标记为已读，返回 `204` |
 
 `items` 每项为 `{id,kind,issueId,issueCode,issueTitle,storeName,storeZoneId,createdAt,readAt}`。`id` 是字符串。未读数包含当前门店所有未读消息，列表筛选和分页只影响 `items` 与 `total`。
+
+## 外部通知
+
+部署配置允许外发 `HANDOVER_REQUESTED`、`REVIEW_REQUESTED`、`FIX_RETURNED`、`ISSUE_OVERDUE` 和 `ISSUE_ESCALATED`，按目标订阅和组织、门店归属进行路由。企业微信、钉钉和飞书提供群文本。通用 `WEBHOOK` 目标接收 HTTPS `POST`，请求体为 UTF-8 JSON。
+
+| 字段 | 内容 |
+| --- | --- |
+| `deliveryId` | 投递 ID，同一投递的重试沿用该值 |
+| `kind` | 目标订阅的事件类型 |
+| `issueId`、`issueCode` | 异常 ID 和可显示的异常编号 |
+| `storeName` | 异常所属门店 |
+| `occurredAt`、`dueAt` | 事件触发时间及异常原处理截止时间，均为 ISO 8601 时间 |
+
+`X-Chainstore-Delivery-Id` 与请求体中的 `deliveryId` 相同，`X-Chainstore-Timestamp` 为签名时刻的 Unix 秒，`X-Chainstore-Signature` 为 `sha256=` 加小写十六进制 HMAC-SHA256。计算 HMAC 时使用 UTF-8 密钥，对时间戳字节、一个 LF 和原始请求体依序签名。接收方校验时间窗口和签名后，用 `deliveryId` 幂等处理。重试复用投递 ID 和请求体，使用新的签名时刻。
+
+通用 Webhook 返回 `2xx` 表示接收成功。请求超时、连接失败、HTTP `408`、`429`、`5xx` 以及企业微信 `45009`、钉钉 `130101`、飞书 `11232` 业务频控码可重试。首次失败后依次间隔 1、5、15、60 分钟，最多 5 次完成的尝试。外发配置与平台要求见 [部署说明](./DEVELOPMENT.md#配置外部通知与超时升级)。
 
 ## 门店周报
 

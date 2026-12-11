@@ -12,6 +12,8 @@
 
 从 V11 升级到 V12 时，备份后停止全部旧后端，再发布新版后端与前端。V12 将既有计划保留为每日派发，按最后一张已派检查单的营业日初始化补派进度。新版可配置周、月周期和门店停业／免检日。
 
+从 V12 升级至 V13 时，备份后停止全部旧后端，再启动新版执行迁移并发布新版前端。V13 增加外部通知队列和「超时升级」站内消息。升级及外发默认关闭，现有站内消息继续使用。
+
 ## 初始化管理员
 
 使用正式数据库首次启动时，配置 `CHAINSTORE_BOOTSTRAP_USERNAME` 与 `CHAINSTORE_BOOTSTRAP_PASSWORD` 创建初始管理员。可通过 `CHAINSTORE_BOOTSTRAP_ORGANIZATION` 指定组织名称。临时密码至少 10 个字符，UTF-8 长度不超过 72 字节。首次登录后修改临时密码，再从「门店与账号」添加门店与成员。初始化完成后可从部署配置移除这两个初始化变量。
@@ -23,6 +25,10 @@
 从仓库根目录按 [Compose 部署指南](../docs/DEVELOPMENT.md#docker-compose-部署) 配置 `.env`。演示使用 `docker compose -f compose.yml -f compose.demo.yml up -d --build --wait`，正式自托管使用 `docker compose up -d --build --wait`，两种模式均从同域 Web 入口访问 API。
 
 正式管理员首次改密后删除三个 `CHAINSTORE_BOOTSTRAP_*` 变量，通过 `docker compose up -d backend` 重新创建后端。升级前先停止旧后端，备份 PostgreSQL 和 MinIO，再启动新版执行 Flyway 迁移。
+
+## 可选外部通知
+
+`CHAINSTORE_NOTIFICATION_WEBHOOKS` 由后端读取，支持通用签名 Webhook 及企业微信、钉钉存量机器人和飞书群通知。默认是空数组 `[]`。`CHAINSTORE_ISSUE_ESCALATION_HOURS` 设为 `1` 至 `720` 时，超过原截止时间及所设时长的未结异常会触发升级，设为 `0` 关闭。Compose 和源码启动使用相同的变量。 [目标配置](../docs/DEVELOPMENT.md#配置外部通知与超时升级) · [通用 Webhook 协议](../docs/API.md#外部通知)
 
 ## 本机启动
 

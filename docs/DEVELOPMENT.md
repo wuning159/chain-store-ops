@@ -63,10 +63,17 @@ chain-store-ops 是开源连锁门店运营系统。当前支持餐饮门店的�
 | 退回补改或复核关单 | 本轮整改提交人 |
 | 店长转派 | 新负责人 |
 | 未结异常超过处理截止 | 本店店长 |
+| 未结异常超过处理截止和升级延时 | 本店启用的店长（需开启升级） |
 
 流转消息与原业务写入在同一事务中提交，以交接、整改轮次或转派操作区分来源。定时任务每分钟扫描超时未结异常。数据库按接收人、消息类型和来源去重，同一异常的超时消息对同一店长只发送一次。消息记录触发时发生的动作，原单展示当前负责人和可执行的操作。
 
 验收覆盖各角色接收范围、接手前后原单状态、跨店读取拦截、已读幂等和重复扫描去重。
+
+## 外部通知与超时升级
+
+部署可开启超时升级，在原截止时间的基础上再按实际经过的小时数计时。仅在超过升级时刻且异常仍未结时发出升级提醒。交接、转派、补改及跨营业日沿用原截止时间。停业或免检当天也会扫描未结异常。店长可在「消息」中从「超时升级」打开原单，总部负责人可由订阅升级事件的组织级 Webhook 或群机器人接收提醒。
+
+外发事件和发送记录随原业务事务提交，后台在事务外调用目标服务。数据库按目标 ID、事件类型和来源去重。重启后待发送记录继续处理，超时与升级通知发送前再次检查异常是否已关。接收成功但响应或写库丢失时可能重复投递，通用接收方可按投递 ID 去重。群机器人可能重复显示消息。外发只带门店、异常编号、事件和时间等定位信息。 [出站接口](./API.md#外部通知) · [Slice 6 流程与验收](./plans/06-webhook-and-escalation.md)
 
 ## 门店周报
 
@@ -155,6 +162,36 @@ docker compose up -d --build --wait
 首次登录必须修改临时密码。改密后从 `.env` 删除 `CHAINSTORE_BOOTSTRAP_USERNAME`、`CHAINSTORE_BOOTSTRAP_PASSWORD` 和 `CHAINSTORE_BOOTSTRAP_ORGANIZATION`，执行 `docker compose up -d backend` 重建后端。若还在当前 Shell 中导出过这些变量，一并取消导出。仅重启旧容器会保留旧环境变量。
 
 设置公网 HTTPS 时，将 `CADDY_SITE_ADDRESS` 设为实际域名，设置 `CHAINSTORE_HTTP_PORT=80` 和 `CHAINSTORE_SESSION_COOKIE_SECURE=true`，为 `web.ports` 追加 `443:443`，并让 DNS 指向该入口。Caddy 终止 TLS 并转发同域 `/api`。本地 HTTP 演示使用 `Secure=false`。健康检查经容器内部访问。PostgreSQL、MinIO 和后端均不发布宿主机端口，网关对 Actuator 与 Swagger 路径返回 `404`。
+
+### 配置外部通知与超时升级
+
+`CHAINSTORE_ISSUE_ESCALATION_HOURS` 默认为 `0`，关闭升级，开启时填写 `1` 至 `720`。`CHAINSTORE_NOTIFICATION_WEBHOOKS` 默认为 `[]`，只使用站内消息。两项可以单独配置。
+
+在 Compose `.env` 中用单引号包住一行 JSON。下面配置代表超时 4 小时后，给总部负责人使用的通用接收方发升级提醒。填入本组织 ID、真实接收地址和独立签名密钥后，通过原部署参数执行 `docker compose up -d backend` 重新创建后端。
+
+```dotenv
+CHAINSTORE_ISSUE_ESCALATION_HOURS=4
+CHAINSTORE_NOTIFICATION_WEBHOOKS='[{"id":"hq-overdue","provider":"WEBHOOK","url":"https://alerts.example.com/chainstore","secret":"replace-with-generated-secret","organizationId":"replace-with-org-id","events":["ISSUE_ESCALATED"]}]'
+```
+
+- `id` 在配置内唯一且保持稳定。用 1 至 64 个字母、数字、下划线或短横线，以字母或数字开头。替换接收地址、平台或接收范围时，为新接收方使用新的 ID。仅轮换签名密钥时可保留 ID 和待发送记录。
+- 多实例更新配置时，实例只领取与自己订阅的接收地址及范围一致的记录。所有实例移除订阅后，该订阅的待发送记录暂停，恢复原配置后可继续。
+- `organizationId` 必填。省略 `storeId` 订阅组织内的全部门店，指定后只订阅该组织内的对应门店。
+- `events` 显式填写接收事件，支持交接待接手 `HANDOVER_REQUESTED`、待复核 `REVIEW_REQUESTED`、退回补改 `FIX_RETURNED`、异常逾期 `ISSUE_OVERDUE`、超时升级 `ISSUE_ESCALATED`。开通升级后，当前仍未结的历史异常也可能达到升级条件。
+- `url` 使用接收方的 HTTPS 地址。确认群成员有权知悉所选组织或门店的异常，妥善保管 `.env` 以及机器人 URL、签名密钥，避免将实际值提交到仓库或贴到工单。
+
+使用原部署的 Compose 参数查出组织和门店 ID。
+
+```sh
+docker compose exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, name FROM organizations ORDER BY name" -c "SELECT id, name, organization_id FROM stores ORDER BY name"'
+```
+
+| `provider` | `url` 与 `secret` |
+| --- | --- |
+| `WEBHOOK` | 填写自有接收方的 HTTPS URL 和双方约定的签名密钥。 |
+| `WEWORK` | 使用 `qyapi.weixin.qq.com/cgi-bin/webhook/send` 的完整地址，群机器人 `key` 随 URL 传入，省略 `secret`。 [企业微信群机器人配置](https://developer.work.weixin.qq.com/document/path/99110) |
+| `DINGTALK` | 兼容存量自定义群机器人。填写 `oapi.dingtalk.com/robot/send` 及原 `access_token`，`secret` 使用机器人的加签密钥。 [钉钉开发者百科](https://open-dingtalk.github.io/developerpedia/docs/learn/bot/webhook/overview/) · [下线公告](https://open.dingtalk.com/document/orgapp/webhook-bot-offline-notice) |
+| `FEISHU` | 使用 `open.feishu.cn/open-apis/bot/v2/hook/` 下的自定义机器人完整地址，`secret` 使用机器人的签名校验密钥。 [飞书自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN) |
 
 ### 接入已有 MinIO 或 S3 兼容存储
 

@@ -174,6 +174,7 @@ export interface WeeklyReport {
 
 export type NotificationKind =
   | 'HANDOVER_REQUESTED' | 'REVIEW_REQUESTED' | 'FIX_RETURNED' | 'ISSUE_CLOSED' | 'REASSIGNED' | 'ISSUE_OVERDUE' | 'REPORT_ASSIGNED'
+  | 'ISSUE_ESCALATED'
 
 export interface IssueNotification {
   id: string
