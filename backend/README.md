@@ -12,6 +12,12 @@
 
 以下 `demo` 启动方式会预置有管理权限的 `hq` 账号和北街店演示数据。
 
+## Docker Compose 启动
+
+从仓库根目录按 [Compose 部署指南](../docs/DEVELOPMENT.md#docker-compose-部署) 配置 `.env`。演示使用 `docker compose -f compose.yml -f compose.demo.yml up -d --build --wait`，正式自托管使用 `docker compose up -d --build --wait`，两种模式均从同域 Web 入口访问 API。
+
+正式管理员首次改密后删除三个 `CHAINSTORE_BOOTSTRAP_*` 变量，通过 `docker compose up -d backend` 重新创建后端。升级前先停止旧后端，备份 PostgreSQL 和 MinIO，再启动新版执行 Flyway 迁移。
+
 ## 本机启动
 
 在 `backend` 目录执行以下命令，按实际环境填写端点及桶名。示例启用 `demo` 配置，连接独立的演示数据库。

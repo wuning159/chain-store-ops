@@ -1,0 +1,105 @@
+name: chain-store-ops
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${CHAINSTORE_DB_NAME:-chain_store_ops}
+      POSTGRES_USER: ${CHAINSTORE_DB_USER:-chain_store_ops}
+      POSTGRES_PASSWORD: ${CHAINSTORE_DB_PASSWORD:?请设置 CHAINSTORE_DB_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    networks: [chainstore-net]
+
+  minio:
+    build: ./deploy/minio
+    command: [server, /data, --console-address, ':9001']
+    environment:
+      MINIO_ROOT_USER: ${CHAINSTORE_MINIO_ROOT_USER:?请设置 CHAINSTORE_MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${CHAINSTORE_MINIO_ROOT_PASSWORD:?请设置 CHAINSTORE_MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: [CMD, /busybox, wget, -q, -O, /dev/null, 'http://127.0.0.1:9000/minio/health/live']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    networks: [chainstore-net]
+
+  minio-init:
+    image: ghcr.io/golithus/mc:RELEASE.2025-08-13T08-35-41Z@sha256:dde55ccc0bc9e65dc582c8e652d652eea1438c6e60d774524f4da15d7b26a900
+    entrypoint: [/bin/sh, /init-minio.sh]
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${CHAINSTORE_MINIO_ROOT_USER:?请设置 CHAINSTORE_MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${CHAINSTORE_MINIO_ROOT_PASSWORD:?请设置 CHAINSTORE_MINIO_ROOT_PASSWORD}
+      CHAINSTORE_STORAGE_BUCKET: ${CHAINSTORE_STORAGE_BUCKET:-chain-store-ops}
+      CHAINSTORE_STORAGE_ACCESS_KEY: ${CHAINSTORE_STORAGE_ACCESS_KEY:?请设置 CHAINSTORE_STORAGE_ACCESS_KEY}
+      CHAINSTORE_STORAGE_SECRET_KEY: ${CHAINSTORE_STORAGE_SECRET_KEY:?请设置 CHAINSTORE_STORAGE_SECRET_KEY}
+    volumes:
+      - ./deploy/minio/init-minio.sh:/init-minio.sh:ro
+    restart: "no"
+    networks: [chainstore-net]
+
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      CHAINSTORE_DB_URL: jdbc:postgresql://postgres:5432/${CHAINSTORE_DB_NAME:-chain_store_ops}
+      CHAINSTORE_DB_USER: ${CHAINSTORE_DB_USER:-chain_store_ops}
+      CHAINSTORE_DB_PASSWORD: ${CHAINSTORE_DB_PASSWORD:?请设置 CHAINSTORE_DB_PASSWORD}
+      CHAINSTORE_STORAGE_ENDPOINT: ${CHAINSTORE_STORAGE_ENDPOINT:-http://minio:9000}
+      CHAINSTORE_STORAGE_REGION: ${CHAINSTORE_STORAGE_REGION:-us-east-1}
+      CHAINSTORE_STORAGE_BUCKET: ${CHAINSTORE_STORAGE_BUCKET:-chain-store-ops}
+      CHAINSTORE_STORAGE_ACCESS_KEY: ${CHAINSTORE_STORAGE_ACCESS_KEY:?请设置 CHAINSTORE_STORAGE_ACCESS_KEY}
+      CHAINSTORE_STORAGE_SECRET_KEY: ${CHAINSTORE_STORAGE_SECRET_KEY:?请设置 CHAINSTORE_STORAGE_SECRET_KEY}
+      CHAINSTORE_ISSUE_SLA_HOURS: ${CHAINSTORE_ISSUE_SLA_HOURS:-24}
+      CHAINSTORE_SESSION_COOKIE_SECURE: ${CHAINSTORE_SESSION_COOKIE_SECURE:-false}
+      CHAINSTORE_FORWARD_HEADERS_STRATEGY: ${CHAINSTORE_FORWARD_HEADERS_STRATEGY:-framework}
+      CHAINSTORE_BOOTSTRAP_USERNAME:
+      CHAINSTORE_BOOTSTRAP_PASSWORD:
+      CHAINSTORE_BOOTSTRAP_ORGANIZATION:
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=75.0}
+    restart: unless-stopped
+    stop_grace_period: 35s
+    networks: [chainstore-net]
+
+  web:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+    ports:
+      - "${CHAINSTORE_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+    networks: [chainstore-net]
+
+networks:
+  chainstore-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  minio-data:
+  caddy-data:
+  caddy-config:

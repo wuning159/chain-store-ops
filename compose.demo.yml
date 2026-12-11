@@ -1,0 +1,17 @@
+name: chain-store-ops-demo
+
+services:
+  postgres:
+    environment:
+      POSTGRES_DB: ${CHAINSTORE_DB_NAME:-chain_store_ops_demo}
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      CHAINSTORE_DB_URL: jdbc:postgresql://postgres:5432/${CHAINSTORE_DB_NAME:-chain_store_ops_demo}
+      CHAINSTORE_DEMO_PASSWORD: ${CHAINSTORE_DEMO_PASSWORD:?请设置 CHAINSTORE_DEMO_PASSWORD}
+      CHAINSTORE_SESSION_COOKIE_SECURE: "false"
+  web:
+    environment:
+      CADDY_SITE_ADDRESS: ":80"
+    ports: !override
+      - "127.0.0.1:${CHAINSTORE_HTTP_PORT:-8080}:80"

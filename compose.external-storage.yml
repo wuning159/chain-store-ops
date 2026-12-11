@@ -1,0 +1,11 @@
+services:
+  minio:
+    profiles: [disabled]
+  minio-init:
+    profiles: [disabled]
+  backend:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    environment:
+      CHAINSTORE_STORAGE_ENDPOINT: ${CHAINSTORE_STORAGE_ENDPOINT:?请设置外部存储 CHAINSTORE_STORAGE_ENDPOINT}

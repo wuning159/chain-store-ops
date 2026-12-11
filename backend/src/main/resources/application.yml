@@ -1,9 +1,12 @@
 server:
+  forward-headers-strategy: ${CHAINSTORE_FORWARD_HEADERS_STRATEGY:framework}
+  shutdown: graceful
   servlet:
     session:
       cookie:
         http-only: true
         same-site: lax
+        secure: ${CHAINSTORE_SESSION_COOKIE_SECURE:false}
 spring:
   datasource:
     url: ${CHAINSTORE_DB_URL:jdbc:postgresql://localhost:5432/chain_store_ops}

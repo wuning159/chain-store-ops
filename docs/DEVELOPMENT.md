@@ -65,7 +65,7 @@ chain-store-ops 是开源连锁门店运营系统。当前支持餐饮门店的�
 | 定时任务 | Spring `@Scheduled` 生成门店检查任务，启动时补算漏生成的任务。数据库唯一约束保证重复运行不会重复派单。 |
 | 附件存储 | MinIO 独立保存照片文件，Java 通过 AWS SDK for Java 2.x 的 S3 客户端访问。PostgreSQL 保存附件元数据、业务归属和时间线。 |
 | 接口和测试 | springdoc-openapi 3.2.1、Swagger UI、Actuator、JUnit Jupiter、MockMvc。关键流程使用独立的真实 PostgreSQL 测试库。JUnit 版本由 Spring Boot 管理。 |
-| 部署方案 | Caddy、Spring Boot、PostgreSQL 和 MinIO 各自运行。PostgreSQL 与 MinIO 各用独立持久卷。本轮代码提供前后端启动和构建命令，Compose 编排留在部署阶段。 |
+| 部署方案 | Docker Compose 编排 Caddy、Spring Boot、PostgreSQL 18 和 MinIO。数据库、照片和 Caddy 状态使用独立持久卷，保留源码启动入口。 |
 
 启动、迁移和测试入口见 [项目说明](../README.md)、[后端运行说明](../backend/README.md)和[前端运行说明](../frontend/README.md)。版本和兼容性可查 [Spring Boot](https://docs.spring.io/spring-boot/system-requirements.html)、[Spring Boot 管理的依赖](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)、[Flyway 集成](https://docs.spring.io/spring-boot/how-to/data-initialization.html) 和 [springdoc 兼容矩阵](https://springdoc.org/faq.html)。
 
@@ -85,11 +85,53 @@ MyBatis-Plus 3.5.19 的发布 POM 以 Spring Boot 4.1.0 为依赖基线。初始
 
 首版接入 **MinIO**。异常发现照、每轮整改照各自使用独立的对象键。应用配置提供存储端点、区域、桶名和凭据。桶设为私有，上传和查看经附件 API 校验门店权限。 [MinIO](https://github.com/minio/minio) · [AWS SDK 自定义端点](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/endpoint-config.html)
 
-MinIO 社区上游已归档，社区版按源码分发。部署支持接入已有的 MinIO 实例。自带的 Compose 示例在构建和上传、下载验证通过后固定 MinIO 镜像版本。 [MinIO 社区发布说明](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z)
+MinIO 社区上游已归档，社区版按源码分发。Quay 上游镜像无法匿名拉取，Compose 固定使用来自同一上游源码的 `ghcr.io/golithus/minio:RELEASE.2025-10-15T17-29-55Z` 和 `ghcr.io/golithus/mc:RELEASE.2025-08-13T08-35-41Z`（AGPL-3.0），两者均锁定镜像摘要。服务端容器加入 BusyBox（GPL-2.0）的静态 HTTP 探针。也可通过覆盖文件接入已有存储。 [MinIO 社区发布说明](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) · [社区构建源码](https://github.com/golithus/minio-builds) · [BusyBox 许可证](https://busybox.net/license.html)
 
 后端校验文件大小、类型和上传人，通过 S3 客户端写入 MinIO。对象写入成功后登记附件，检查或整改提交时在 PostgreSQL 事务内验证附件归属并绑定本轮记录。待绑定附件可在过期后清理，已经提交的证据随单据保留。部署时分别备份 PostgreSQL 和 MinIO 数据。
 
 S3 客户端和存储配置集中在附件模块。后续接入阿里云 OSS 时，在这个模块验证签名、上传和下载并增加所需配置或适配。检查、交接和复核继续引用附件 ID。
+
+## Docker Compose 部署
+
+需要支持 Linux 容器的 Docker Engine 和 Docker Compose 2.24.4 或更新版本，覆盖文件用 `!override` 替换继承的端口或依赖。以下命令在仓库根目录执行。PowerShell 可用 `Copy-Item` 替换 `cp`。修改 `.env` 时请使用 UTF-8。 [Compose 合并规则](https://docs.docker.com/reference/compose-file/merge/)
+
+### 本地演示
+
+```sh
+cp .env.demo.example .env
+# 填入留空的密码，MinIO 管理员和应用使用各自独立的账号与密码
+docker compose -f compose.yml -f compose.demo.yml up -d --build --wait
+```
+
+访问 `http://localhost:8080`。用 `CHAINSTORE_DEMO_PASSWORD` 登录 `night`、`morning`、`manager` 或 `hq`。演示项目默认名为 `chain-store-ops-demo`，只监听 `127.0.0.1`，使用独立网段和卷。若在同一机器运行正式实例，可为两套配置分别使用 `--env-file`，并设置不同的 `CHAINSTORE_HTTP_PORT`。
+
+### 正式自托管
+
+```sh
+cp .env.example .env
+# 填写数据库、MinIO 管理员和应用的独立强口令，设置初始管理员凭据
+docker compose up -d --build --wait
+```
+
+首次登录必须修改临时密码。改密后从 `.env` 删除 `CHAINSTORE_BOOTSTRAP_USERNAME`、`CHAINSTORE_BOOTSTRAP_PASSWORD` 和 `CHAINSTORE_BOOTSTRAP_ORGANIZATION`，执行 `docker compose up -d backend` 重建后端。若还在当前 Shell 中导出过这些变量，一并取消导出。仅重启旧容器会保留旧环境变量。
+
+设置公网 HTTPS 时，将 `CADDY_SITE_ADDRESS` 设为实际域名，设置 `CHAINSTORE_HTTP_PORT=80` 和 `CHAINSTORE_SESSION_COOKIE_SECURE=true`，为 `web.ports` 追加 `443:443`，并让 DNS 指向该入口。Caddy 终止 TLS 并转发同域 `/api`。本地 HTTP 演示使用 `Secure=false`。健康检查经容器内部访问。PostgreSQL、MinIO 和后端均不发布宿主机端口，网关对 Actuator 与 Swagger 路径返回 `404`。
+
+### 接入已有 MinIO 或 S3 兼容存储
+
+在正式 `.env` 设置 `CHAINSTORE_STORAGE_ENDPOINT`、`CHAINSTORE_STORAGE_REGION`、桶名和应用凭据。外部桶需提前建好并设为私有，给应用授予该桶 `photos/*` 的对象读、写、删权限。端点需从后端容器可达，并支持路径风格的 S3 请求。
+
+```sh
+docker compose -f compose.yml -f compose.external-storage.yml up -d --build --wait
+```
+
+该覆盖文件停用内置 `minio` 和 `minio-init`。Compose 在合并前校验基础文件中的变量，所以 `.env` 仍需填入两项内置 MinIO 管理员字段，可使用独立生成的占位值。这两个字段在外部存储模式下不会注入运行中的服务。从内置存储切换时，先将已有对象按原键复制到外部桶，再用原配置执行 `docker compose down` 保留原卷，最后启用外部存储覆盖文件。
+
+### 持久化、备份与升级
+
+`docker compose down` 保留命名卷。PostgreSQL 18 的 `postgres-data` 挂载到 `/var/lib/postgresql`，MinIO 对象保存在 `minio-data`，Caddy 证书和配置状态保存在 `caddy-data` 与 `caddy-config`。`down -v` 会删除这些卷。
+
+升级前用本次部署的同一组 `-f` 和 `--env-file` 参数停止后端。用 `pg_dump` 备份 PostgreSQL 数据，另外用有备份权限的账号备份 MinIO 桶及对象。确认备份可用后更新镜像或源码，执行 `docker compose up -d --build --wait`，新版后端启动时由 Flyway 执行迁移。恢复时需对应同一批次的数据库和对象备份。
 
 ## 业务规则
 

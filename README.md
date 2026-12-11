@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="./README_EN.md">English</a> ·
-  <a href="#本地开发">本地试用</a> ·
+  <a href="#docker-compose-快速体验">本地试用</a> ·
   <a href="#流程演示">流程演示</a> ·
   <a href="#开发者文档">开发文档</a> ·
   <a href="#参与贡献">参与贡献</a>
@@ -32,6 +32,20 @@
 | **总部** | 按门店和班次下发检查计划，查看超时积压，并在周报中比较各店的漏检、迟交和重复问题。获授权的总部账号还可建店、配班、管理成员账号。 |
 | **店长** | 对照照片复核关单或退回补改，在原单转派或记录跟进。按营业周查看本店每天的检查完成情况。 |
 | **店员** | 按班次完成检查表，记录现场情况。当班能处理的问题直接提交整改，需下一班继续处理的则写清进展，交给接班人确认。 |
+
+## Docker Compose 快速体验
+
+安装 Docker Engine 和 Docker Compose 2.24.4 或更新版本。在仓库根目录执行以下命令。
+
+```sh
+cp .env.demo.example .env
+# PowerShell 使用 Copy-Item .env.demo.example .env。填入 .env 中留空的密码。
+docker compose -f compose.yml -f compose.demo.yml up -d --build --wait
+```
+
+打开 <http://localhost:8080>。`night`、`morning`、`manager`、`hq` 共用 `CHAINSTORE_DEMO_PASSWORD`，可按下方流程体验北街店。演示入口仅绑定本机，数据卷与正式部署独立。首次拉取镜像和构建所需时间取决于网络和机器。
+
+正式部署使用 `.env.example`，填写各项强口令和初始管理员密码后执行 `docker compose up -d --build --wait`。HTTPS、外部对象存储及备份见 [Compose 部署指南](./docs/DEVELOPMENT.md#docker-compose-部署)。
 
 ## 本地开发
 

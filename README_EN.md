@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> ·
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#try-with-docker-compose">Quick start</a> ·
   <a href="#workflow-example">Workflow example</a> ·
   <a href="#developer-docs">Developer docs</a> ·
   <a href="#contributing">Contributing</a>
@@ -32,6 +32,20 @@ The current workflow covers restaurant opening checks, in-service inspections, a
 | **Headquarters** | Publish check plans, track overdue issues, and compare stores by missed checks, late submissions, and recurring issues. Authorized administrators can set up stores, shifts, and accounts. |
 | **Store manager** | Review fixes, reassign issues, or add follow-up notes. See daily check results for your store in the weekly report. |
 | **Store staff** | Complete opening, in-service, and closing checks. Photograph a finding and fix it during the shift or hand it over with notes for the next shift. |
+
+## Try with Docker Compose
+
+Install Docker Engine and Docker Compose 2.24.4 or newer. Run these commands from the repository root.
+
+```sh
+cp .env.demo.example .env
+# In PowerShell, use Copy-Item .env.demo.example .env. Fill in the blank passwords.
+docker compose -f compose.yml -f compose.demo.yml up -d --build --wait
+```
+
+Open <http://localhost:8080>. Sign in as `night`, `morning`, `manager`, or `hq` with `CHAINSTORE_DEMO_PASSWORD` and follow the workflow below. The demo binds to the loopback interface and uses separate volumes from the self-hosted setup. Initial image downloads and builds depend on your network and machine.
+
+For self-hosting, copy `.env.example` to `.env`, set strong credentials and the initial administrator password, then run `docker compose up -d --build --wait`. See the [Compose deployment guide](./docs/DEVELOPMENT.md#docker-compose-部署) for HTTPS, external object storage, and backups.
 
 ## Quick start
 
